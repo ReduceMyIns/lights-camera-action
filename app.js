@@ -1,7 +1,7 @@
 // Lights, Camera, Action: movie and stop motion maker.
 (function () {
   'use strict';
-  var VERSION = 'version 5';
+  var VERSION = 'version 6';
   var $ = function (id) { return document.getElementById(id); };
   var W = 960, H = 540;
   var uid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); };
@@ -38,6 +38,7 @@
   window.lcaNative = function (kind, msg) {
     log('TABLET', kind + ' ' + msg, true);
     if (kind === 'update') { onUpdate(String(msg)); return; }
+    if (kind === 'report') { onReport(String(msg)); return; }
     if (kind === 'storage' && askedStorage) toast(msg === 'granted' ? 'Thank you! Now tap Save movie again.' : 'OK. Movies will be saved inside the app instead. Tap Save movie again.');
     if (kind === 'share' && msg === 'no-app') toast('No app on this tablet can take that.');
     if (kind === 'share' && msg === 'no-uri') toast('The tablet could not hand that movie over.');
@@ -904,21 +905,50 @@
         btn('Check now', function () { status.textContent = 'Checking...'; if (!B.checkUpdate(true)) status.textContent = 'Already checking. One moment.'; }, 'primary')]),
       el('div', { className: 'row' }, [getApk, useNow])], function () { updShow = null; }, true);
   }
+  var bugNote = '', repShow = null;
   function logText() {
-    return ['Lights, Camera, Action ' + VERSION + ' bug report, made ' + stamp(), navigator.userAgent, '(Newest lines are at the bottom. It lists button taps, movie names and problems. No pictures or sound.)', ''].concat(logBuf).join('\n');
+    var note = bugNote.trim();
+    return ['Lights, Camera, Action ' + VERSION + ' bug report, made ' + stamp(), navigator.userAgent, '',
+      'WHAT HAPPENED (in her words):', note || '(nothing was typed)', '',
+      'THE APP\'S DIARY (newest lines are at the bottom; it lists button taps, movie names and problems, no pictures or sound):', ''].concat(logBuf).join('\n');
+  }
+  // Called by the tablet side when a report sent to GitHub ends: "sent 12", "key 403", "fail ...".
+  function onReport(msg) {
+    var p = msg.split(' '), what = p[0], rest = p.slice(1).join(' '), text;
+    if (what === 'sent') { text = '✅ Sent! It is report number ' + rest + '.'; log('info', 'bug report sent, number ' + rest); bugNote = ''; }
+    else if (what === 'key') text = rest === '0' ? 'There is no update key on this tablet yet. A grown-up can add one under Fix-it, Updates.'
+      : 'The update key on this tablet is not allowed to send reports (answer ' + rest + '). A grown-up can change the key so it may write issues.';
+    else text = 'The report could not be sent (' + (rest || 'no reason given') + '). Is the tablet on Wi-Fi?';
+    if (repShow) repShow(text, what); else toast(text);
   }
   function logDialog() {
     flushLog();
-    var ta = el('textarea', { rows: 12, readOnly: true, value: logText() });
+    var canSend = !!(B && B.sendReport);
+    var note = el('textarea', { rows: 3, placeholder: 'What went wrong? What were you doing right before? (You can leave this empty.)', value: bugNote });
+    var ta = el('textarea', { rows: 8, readOnly: true, value: logText() });
+    var status = el('p', { className: 'hint', style: 'text-align:left;margin:6px 0 0', textContent: '' });
+    note.addEventListener('input', function () { bugNote = note.value.slice(0, 2000); ta.value = logText(); });
+    var share = function () {
+      var text = logText(), ok = false;
+      try { ok = !!(B && B.shareText && B.shareText('Lights, Camera, Action bug report', text)); } catch (e) {}
+      if (!ok && navigator.share) { navigator.share({ title: 'Lights, Camera, Action bug report', text: text }).catch(function () {}); ok = true; }
+      if (!ok) { ta.focus(); ta.select(); toast('Press and hold the words to copy them, then paste them in a message.'); }
+    };
+    var sendBtn = btn('📮 Send to the fixer', function () {
+      var first = bugNote.trim().split('\n')[0].slice(0, 80);
+      status.textContent = 'Sending...'; sendBtn.disabled = true;
+      var ok = false;
+      try { ok = B.sendReport('Bug report' + (first ? ': ' + first : '') + ' (' + stamp() + ')', logText()); } catch (e) {}
+      if (!ok) { status.textContent = 'A report is already on its way. One moment.'; sendBtn.disabled = false; }
+    }, 'primary');
+    repShow = function (text, what) { status.textContent = text; sendBtn.disabled = false; if (what === 'sent') { note.value = ''; ta.value = logText(); } };
     modal([el('h2', { textContent: '🐞 Bug report' }),
-      hint('This is the app\'s diary of taps and problems. It stays on this tablet unless you tap Send and pick where it goes.'), ta,
+      hint(canSend ? 'Tell what went wrong, then tap Send to the fixer. Your words and the app\'s diary of taps and problems go to the family\'s private fix-it list. Nothing is sent until you tap.'
+        : 'Tell what went wrong. Your words and the app\'s diary of taps and problems stay on this tablet unless you tap Share and pick where they go.'),
+      el('label', { textContent: 'What happened?' }), note,
+      el('label', { textContent: 'The app\'s diary' }), ta, status,
       el('div', { className: 'row' }, [btn('Back', openTools), btn('Empty the diary', function () { logBuf = []; flushLog(); logDialog(); }),
-        btn('📤 Send', function () {
-          var text = logText(), ok = false;
-          try { ok = !!(B && B.shareText && B.shareText('Lights, Camera, Action bug report', text)); } catch (e) {}
-          if (!ok && navigator.share) { navigator.share({ title: 'Lights, Camera, Action bug report', text: text }).catch(function () {}); ok = true; }
-          if (!ok) { ta.focus(); ta.select(); toast('Press and hold the words to copy them, then paste them in a message.'); }
-        }, 'primary')])], null, true);
+        btn('📤 Share another way', share, canSend ? '' : 'primary')].concat(canSend ? [sendBtn] : []))], function () { repShow = null; }, true);
     ta.scrollTop = ta.scrollHeight;
   }
   function savedDialog() {
