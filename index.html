@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Lights, Camera, Action</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- HOME -->
+<section id="home" class="screen">
+  <header class="hero">
+    <h1>🎬 Lights, Camera, <span>Action</span>!</h1>
+    <p>Your movie studio. Stop motion, real movies, sounds, music and filters.</p>
+    <button id="newMovie" class="big primary">+ New movie</button>
+    <button id="homeLibrary" class="big">📚 Scene library</button>
+    <button id="homeTools" class="ghost">🛠 Fix-it</button>
+  </header>
+  <div id="movieList"></div>
+</section>
+
+<!-- EDITOR -->
+<section id="editor" class="screen" hidden>
+  <div class="bar">
+    <button id="edBack" class="ghost">‹ Movies</button>
+    <input id="movieName" maxlength="40" aria-label="Movie name">
+    <button id="restoreBtn" class="ghost">⟲ Go back</button>
+    <button id="exportBtn" class="primary">⬇ Save movie</button>
+  </div>
+  <div class="edMain">
+    <div class="stageWrap">
+      <canvas id="stage" width="960" height="540"></canvas>
+      <div class="transport">
+        <button id="playBtn" class="round">▶</button>
+        <input id="scrub" type="range" min="0" max="1000" value="0">
+        <span id="timeLbl">0:00 / 0:00</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="tabs">
+        <button data-tab="clipTab" class="tab on">✂ Clip</button>
+        <button data-tab="fxTab" class="tab">✨ Filters</button>
+        <button data-tab="stTab" class="tab">😜 Stickers</button>
+        <button data-tab="soundTab" class="tab">🔊 Sounds</button>
+        <button data-tab="musicTab" class="tab">🎵 Music</button>
+      </div>
+      <div id="clipTab" class="tabBody"></div>
+      <div id="fxTab" class="tabBody" hidden></div>
+      <div id="stTab" class="tabBody" hidden></div>
+      <div id="soundTab" class="tabBody" hidden></div>
+      <div id="musicTab" class="tabBody" hidden></div>
+    </div>
+  </div>
+  <div class="addRow">
+    <button id="addStop">📸 Stop motion</button>
+    <button id="addFilm">🎥 Film video</button>
+    <button id="addTitle">🔤 Title or credits</button>
+    <button id="addSlides">🖼 Slideshow</button>
+    <button id="addImport">📁 From tablet</button>
+    <button id="addLibrary">📚 Scene library</button>
+    <input id="importInput" type="file" accept="video/*,image/*" multiple hidden>
+    <input id="slideInput" type="file" accept="image/*" multiple hidden>
+  </div>
+  <div id="timeline" class="timeline"></div>
+</section>
+
+<!-- STOP MOTION STUDIO -->
+<section id="stop" class="screen" hidden>
+  <div class="bar">
+    <button id="stopDone" class="primary">✓ Done</button>
+    <span id="frameCount" class="pill">0 photos</span>
+    <button id="stopFlip" class="ghost">🔄 Flip camera</button>
+  </div>
+  <div class="camMain">
+    <div class="camBox" id="stopBox">
+      <video id="stopVideo" playsinline muted autoplay></video>
+      <img id="onion" alt="">
+      <div id="gridOverlay" hidden></div>
+      <canvas id="stopPreview" width="960" height="540" hidden></canvas>
+      <div id="stopMsg" class="camMsg" hidden></div>
+    </div>
+    <div class="camSide">
+      <button id="snap" class="shutter" aria-label="Take photo"></button>
+      <label>Zoom<input id="stopZoom" type="range" min="1" max="4" step="0.1" value="1"></label>
+      <label>Ghost<input id="onionAmt" type="range" min="0" max="80" value="40"></label>
+      <label>Speed <b id="fpsLbl">8</b>/sec<input id="fps" type="range" min="1" max="24" value="8"></label>
+      <button id="lapseBtn">⏱ Time lapse</button>
+      <button id="stopPlay">▶ Play</button>
+      <button id="gridBtn">▦ Grid</button>
+      <button id="undoSnap">↩ Undo</button>
+    </div>
+  </div>
+  <div id="frameStrip" class="timeline"></div>
+</section>
+
+<!-- VIDEO CAMERA -->
+<section id="film" class="screen" hidden>
+  <div class="bar">
+    <button id="filmBack" class="ghost">‹ Back</button>
+    <span id="recTime" class="pill">0:00</span>
+    <button id="filmFlip" class="ghost">🔄 Flip camera</button>
+  </div>
+  <div class="camMain">
+    <div class="camBox">
+      <video id="filmVideo" playsinline muted autoplay></video>
+      <div id="filmMsg" class="camMsg" hidden></div>
+    </div>
+    <div class="camSide">
+      <button id="recBtn" class="shutter rec" aria-label="Record"></button>
+      <p class="hint">Tap the red button to start and stop.</p>
+      <button id="filmZoomBtn">🔍 Zoom mode</button>
+      <label id="filmZoomRow" hidden>Zoom<input id="filmZoom" type="range" min="1" max="4" step="0.1" value="1"></label>
+    </div>
+  </div>
+</section>
+
+<div id="modal" class="modal" hidden><div class="card" id="modalCard"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script src="sounds.js"></script>
+<script src="fxlib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

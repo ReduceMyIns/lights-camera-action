@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera test</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; background: #fff7fb; color: #3a2a3a; font-size: 18px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  button { font-size: 20px; padding: 14px 22px; border-radius: 14px; border: 0; background: #e85fa0; color: #fff; margin: 8px 8px 8px 0; }
+  button:disabled { background: #c9b6c2; }
+  video { width: 320px; max-width: 100%; background: #000; border-radius: 12px; display: block; margin: 8px 0; }
+  li { margin: 6px 0; }
+  .ok { color: #1c7c3c; font-weight: bold; } .bad { color: #b3261e; font-weight: bold; } .skip { color: #7a6a7a; }
+  #sum { font-size: 20px; padding: 12px; border-radius: 12px; background: #fff; border: 2px solid #e85fa0; white-space: pre-wrap; }
+  small { color: #7a6a7a; }
+</style>
+</head>
+<body>
+<h1>Camera test</h1>
+<p>This page checks whether this browser lets a web page use the camera and microphone. Nothing leaves this tablet.</p>
+<button id="go">Start the test</button>
+<p><small>If the browser asks to use the camera or microphone, tap Allow.</small></p>
+<video id="live" autoplay muted playsinline></video>
+<video id="back" controls playsinline hidden></video>
+<ol id="list"></ol>
+<p id="sum" hidden></p>
+<p><button id="dl" hidden>Try a download</button></p>
+<p><small id="ua"></small></p>
+<script>
+(function () {
+  'use strict';
+  var list = document.getElementById('list'), sum = document.getElementById('sum'), go = document.getElementById('go');
+  var live = document.getElementById('live'), back = document.getElementById('back'), dl = document.getElementById('dl');
+  var results = {}, order = ['secure', 'camera', 'mic', 'record', 'play', 'store', 'keep'];
+  var names = { secure: 'Secure page', camera: 'Camera', mic: 'Microphone', record: 'Recording a clip', play: 'Playing the clip back', store: 'Keeping a clip in storage', keep: 'Storage that is not cleared' };
+  document.getElementById('ua').textContent = navigator.userAgent;
+  function line(key, state, note) {
+    results[key] = state + (note ? ' (' + note + ')' : '');
+    var li = document.getElementById('r_' + key);
+    if (!li) { li = document.createElement('li'); li.id = 'r_' + key; list.appendChild(li); }
+    li.className = state === 'YES' ? 'ok' : state === 'NO' ? 'bad' : 'skip';
+    li.textContent = names[key] + ': ' + state + (note ? ' (' + note + ')' : '');
+  }
+  function why(e) { return e && (e.name || e.message) ? String(e.name || e.message) : 'no reason given'; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function media(c) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('this browser has no camera access for pages'));
+    return navigator.mediaDevices.getUserMedia(c);
+  }
+  function idbRoundTrip(blob) {
+    return new Promise(function (res, rej) {
+      if (!window.indexedDB) { rej(new Error('no storage')); return; }
+      var rq = indexedDB.open('camtest', 1);
+      rq.onupgradeneeded = function () { rq.result.createObjectStore('s'); };
+      rq.onerror = function () { rej(rq.error || new Error('storage would not open')); };
+      rq.onsuccess = function () {
+        var db = rq.result, tx;
+        try { tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put(blob, 'clip'); } catch (e) { rej(e); return; }
+        tx.onerror = tx.onabort = function () { rej(tx.error || new Error('storage would not save')); };
+        tx.oncomplete = function () {
+          var g = db.transaction('s').objectStore('s').get('clip');
+          g.onerror = function () { rej(g.error); };
+          g.onsuccess = function () { var b = g.result; db.close(); if (b && b.size === blob.size) res(b.size); else rej(new Error('the clip came back different')); };
+        };
+      };
+    });
+  }
+  function summary() {
+    var need = ['camera', 'record', 'store'], good = need.every(function (k) { return /^YES/.test(results[k] || ''); });
+    var text = (good ? 'RESULT: the movie maker should be able to work in this browser.' : 'RESULT: this browser is missing something the movie maker needs.') + '\n';
+    order.forEach(function (k) { if (results[k]) text += names[k] + ': ' + results[k] + '\n'; });
+    sum.textContent = text.trim(); sum.hidden = false; dl.hidden = false;
+  }
+  go.onclick = function () {
+    go.disabled = true; list.innerHTML = ''; results = {}; sum.hidden = true; back.hidden = true;
+    line('secure', window.isSecureContext ? 'YES' : 'NO', window.isSecureContext ? '' : 'the address must start with https');
+    var stream = null, clip = null;
+    media({ video: { facingMode: 'environment' }, audio: false }).then(function (s) {
+      stream = s; live.srcObject = s; line('camera', 'YES');
+    }, function (e) { line('camera', 'NO', why(e)); }).then(function () {
+      return media({ audio: true, video: false }).then(function (a) {
+        line('mic', 'YES');
+        if (stream) a.getAudioTracks().forEach(function (t) { stream.addTrack(t); }); else a.getTracks().forEach(function (t) { t.stop(); });
+      }, function (e) { line('mic', 'NO', why(e)); });
+    }).then(function () {
+      if (!stream) { line('record', 'NOT TRIED', 'no camera'); return; }
+      if (!window.MediaRecorder) { line('record', 'NO', 'this browser cannot record'); return; }
+      return new Promise(function (res) {
+        var parts = [], rec;
+        try { rec = new MediaRecorder(stream); } catch (e) { line('record', 'NO', why(e)); res(); return; }
+        rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) parts.push(ev.data); };
+        rec.onerror = function (ev) { line('record', 'NO', why(ev.error)); res(); };
+        rec.onstop = function () {
+          clip = new Blob(parts, { type: rec.mimeType || 'video/webm' });
+          if (clip.size > 0) line('record', 'YES', Math.round(clip.size / 1024) + ' KB, ' + (rec.mimeType || 'unknown type')); else { line('record', 'NO', 'the clip was empty'); clip = null; }
+          res();
+        };
+        rec.start(); setTimeout(function () { try { rec.stop(); } catch (e) { line('record', 'NO', why(e)); res(); } }, 3000);
+      });
+    }).then(function () {
+      if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); live.srcObject = null; }
+      if (!clip) { line('play', 'NOT TRIED', 'no clip'); return; }
+      return new Promise(function (res) {
+        var done = false, fin = function (state, note) { if (done) return; done = true; line('play', state, note); res(); };
+        back.hidden = false; back.muted = true; back.src = URL.createObjectURL(clip);
+        back.onloadeddata = function () { fin('YES'); }; back.onerror = function () { fin('NO', 'the clip would not open'); };
+        setTimeout(function () { fin('NO', 'the clip never loaded'); }, 6000);
+      });
+    }).then(function () {
+      var blob = clip || new Blob([new Uint8Array(200000)], { type: 'application/octet-stream' });
+      return idbRoundTrip(blob).then(function (n) { line('store', 'YES', Math.round(n / 1024) + ' KB kept and read back'); }, function (e) { line('store', 'NO', why(e)); });
+    }).then(function () {
+      if (!navigator.storage || !navigator.storage.persist) { line('keep', 'UNKNOWN', 'this browser does not say'); return; }
+      return navigator.storage.persist().then(function (p) { line('keep', p ? 'YES' : 'NOT PROMISED', p ? '' : 'the browser may clear clips when space runs low'); }, function () { line('keep', 'UNKNOWN'); });
+    }).then(function () { return wait(100); }).then(function () { summary(); go.disabled = false; go.textContent = 'Run the test again'; });
+  };
+  dl.onclick = function () {
+    var text = sum.textContent + '\n' + navigator.userAgent + '\n';
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'camera-test-result.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+})();
+</script>
+</body>
+</html>
