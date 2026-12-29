@@ -918,15 +918,17 @@
   // Files one report as an issue through GitHub's own web API and answers like the tablet side does: "sent 12", "key 403", "fail ...".
   function postReportWeb(repo, key, title, body, fetchFn) {
     if (body.length > 60000) body = body.slice(0, 6000) + '\n\n[... the middle was left out to fit ...]\n\n' + body.slice(-52000);
+    // Give up after 30 seconds so the screen never sits on "Sending..." for good.
+    var stop = window.AbortController ? new window.AbortController() : null, timer = stop ? setTimeout(function () { stop.abort(); }, 30000) : 0;
     return fetchFn('https://api.github.com/repos/' + repo + '/issues', {
-      method: 'POST', cache: 'no-store', referrerPolicy: 'no-referrer',
+      method: 'POST', cache: 'no-store', referrerPolicy: 'no-referrer', signal: stop ? stop.signal : undefined,
       headers: { 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
       body: JSON.stringify({ title: title.slice(0, 200), body: body })
     }).then(function (r) {
       if (r.status === 201) return r.json().then(function (j) { return 'sent ' + (j && j.number ? j.number : '?'); });
       if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 410) return 'key ' + r.status;
       return 'fail GitHub answered ' + r.status;
-    }, function () { return 'fail GitHub could not be reached'; });
+    }, function () { return 'fail GitHub could not be reached'; }).then(function (res) { clearTimeout(timer); return res; });
   }
   function webRepDialog() {
     var cur = webRep();
