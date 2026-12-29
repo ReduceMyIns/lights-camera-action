@@ -912,18 +912,50 @@
       'WHAT HAPPENED (in her words):', note || '(nothing was typed)', '',
       'THE APP\'S DIARY (newest lines are at the bottom; it lists button taps, movie names and problems, no pictures or sound):', ''].concat(logBuf).join('\n');
   }
-  // Called by the tablet side when a report sent to GitHub ends: "sent 12", "key 403", "fail ...".
+  // ---- sending from a plain web browser (no tablet app around the pages) ----
+  // A grown-up types where reports go and a key, once. Both stay in this browser on this device; neither is in the app's code.
+  function webRep() { try { var o = JSON.parse(window.localStorage.getItem('lca_rep') || 'null'); return o && o.repo && o.key ? o : null; } catch (e) { return null; } }
+  // Files one report as an issue through GitHub's own web API and answers like the tablet side does: "sent 12", "key 403", "fail ...".
+  function postReportWeb(repo, key, title, body, fetchFn) {
+    if (body.length > 60000) body = body.slice(0, 6000) + '\n\n[... the middle was left out to fit ...]\n\n' + body.slice(-52000);
+    return fetchFn('https://api.github.com/repos/' + repo + '/issues', {
+      method: 'POST', cache: 'no-store', referrerPolicy: 'no-referrer',
+      headers: { 'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json', 'X-GitHub-Api-Version': '2022-11-28' },
+      body: JSON.stringify({ title: title.slice(0, 200), body: body })
+    }).then(function (r) {
+      if (r.status === 201) return r.json().then(function (j) { return 'sent ' + (j && j.number ? j.number : '?'); });
+      if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 410) return 'key ' + r.status;
+      return 'fail GitHub answered ' + r.status;
+    }, function () { return 'fail GitHub could not be reached'; });
+  }
+  function webRepDialog() {
+    var cur = webRep();
+    var repo = el('input', { type: 'text', autocomplete: 'off', placeholder: 'owner/project-name', value: cur ? cur.repo : '' });
+    var key = el('input', { type: 'password', autocomplete: 'off', placeholder: cur ? 'A key is saved. Type a new one only to replace it.' : 'Type or paste the key here' });
+    modal([el('h2', { textContent: '🔑 Where reports go (grown-ups)' }),
+      hint('Type the private GitHub project that collects bug reports and a key that may write issues there. Both stay in this browser on this tablet.'),
+      el('label', { textContent: 'GitHub project' }), repo, el('label', { textContent: 'Key' }), key,
+      el('div', { className: 'row' }, [btn('Back', logDialog), btn('Forget them', function () { try { window.localStorage.removeItem('lca_rep'); } catch (e) {} toast('Forgotten.'); logDialog(); }),
+        btn('Save', function () {
+          var r = repo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/+$/, ''), k = key.value.trim() || (cur ? cur.key : '');
+          if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)) { toast('The project should look like owner/project-name.'); return; }
+          if (!k) { toast('Type the key too.'); return; }
+          try { window.localStorage.setItem('lca_rep', JSON.stringify({ repo: r, key: k })); } catch (e) { toast('This browser would not keep it.'); return; }
+          toast('Saved.'); logDialog();
+        }, 'primary')])], null, true);
+  }
+  // Called when a report sent to GitHub ends, by the tablet side or by the web sender: "sent 12", "key 403", "fail ...".
   function onReport(msg) {
     var p = msg.split(' '), what = p[0], rest = p.slice(1).join(' '), text;
     if (what === 'sent') { text = '✅ Sent! It is report number ' + rest + '.'; log('info', 'bug report sent, number ' + rest); bugNote = ''; }
-    else if (what === 'key') text = rest === '0' ? 'There is no update key on this tablet yet. A grown-up can add one under Fix-it, Updates.'
-      : 'The update key on this tablet is not allowed to send reports (answer ' + rest + '). A grown-up can change the key so it may write issues.';
+    else if (what === 'key') text = rest === '0' ? 'There is no key on this tablet yet. A grown-up can add one ' + (B ? 'under Fix-it, Updates.' : 'with the key button here.')
+      : 'The key on this tablet is not allowed to send reports there (answer ' + rest + '). A grown-up can check the key and where reports go.';
     else text = 'The report could not be sent (' + (rest || 'no reason given') + '). Is the tablet on Wi-Fi?';
     if (repShow) repShow(text, what); else toast(text);
   }
   function logDialog() {
     flushLog();
-    var canSend = !!(B && B.sendReport);
+    var web = !B, wr = web ? webRep() : null, canSend = web ? !!wr : !!(B && B.sendReport);
     var note = el('textarea', { rows: 3, placeholder: 'What went wrong? What were you doing right before? (You can leave this empty.)', value: bugNote });
     var ta = el('textarea', { rows: 8, readOnly: true, value: logText() });
     var status = el('p', { className: 'hint', style: 'text-align:left;margin:6px 0 0', textContent: '' });
@@ -938,7 +970,9 @@
       var first = bugNote.trim().split('\n')[0].slice(0, 80);
       status.textContent = 'Sending...'; sendBtn.disabled = true;
       var ok = false;
-      try { ok = B.sendReport('Bug report' + (first ? ': ' + first : '') + ' (' + stamp() + ')', logText()); } catch (e) {}
+      var title = 'Bug report' + (first ? ': ' + first : '') + ' (' + stamp() + ')';
+      if (web) { ok = true; postReportWeb(wr.repo, wr.key, title, logText(), window.fetch.bind(window)).then(onReport); }
+      else try { ok = B.sendReport(title, logText()); } catch (e) {}
       if (!ok) { status.textContent = 'A report is already on its way. One moment.'; sendBtn.disabled = false; }
     }, 'primary');
     repShow = function (text, what) { status.textContent = text; sendBtn.disabled = false; if (what === 'sent') { note.value = ''; ta.value = logText(); } };
@@ -948,7 +982,7 @@
       el('label', { textContent: 'What happened?' }), note,
       el('label', { textContent: 'The app\'s diary' }), ta, status,
       el('div', { className: 'row' }, [btn('Back', openTools), btn('Empty the diary', function () { logBuf = []; flushLog(); logDialog(); }),
-        btn('📤 Share another way', share, canSend ? '' : 'primary')].concat(canSend ? [sendBtn] : []))], function () { repShow = null; }, true);
+        btn('📤 Share another way', share, canSend ? '' : 'primary')].concat(web && window.fetch ? [btn('🔑', webRepDialog)] : []).concat(canSend ? [sendBtn] : []))], function () { repShow = null; }, true);
     ta.scrollTop = ta.scrollHeight;
   }
   function savedDialog() {
