@@ -1,7 +1,7 @@
 // Lights, Camera, Action: movie and stop motion maker.
 (function () {
   'use strict';
-  var VERSION = 'version 6';
+  var VERSION = 'version 7';
   var $ = function (id) { return document.getElementById(id); };
   var W = 960, H = 540;
   var uid = function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); };
@@ -33,13 +33,17 @@
   window.addEventListener('unhandledrejection', function (e) { log('ERR', 'promise: ' + errText(e.reason), true); });
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button,.clip,.movieCard');
-    if (b) log('tap', current + ' > ' + (b.id || String(b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28) || b.className));
+    if (!b) return;
+    // Words she typed (names in credits, movie names) stay out of the diary: clips and movies are only called "a clip" and "a movie".
+    if (b.classList.contains('movieCard')) { log('tap', current + ' > a movie'); return; }
+    if (b.classList.contains('clip')) { log('tap', current + ' > clip ' + (Array.prototype.indexOf.call(b.parentNode.children, b) + 1)); return; }
+    log('tap', current + ' > ' + (b.id || b.getAttribute('data-log') || String(b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 28) || b.className));
   }, true);
   window.lcaNative = function (kind, msg) {
     log('TABLET', kind + ' ' + msg, true);
     if (kind === 'update') { onUpdate(String(msg)); return; }
     if (kind === 'report') { onReport(String(msg)); return; }
-    if (kind === 'storage' && askedStorage) toast(msg === 'granted' ? 'Thank you! Now tap Save movie again.' : 'OK. Movies will be saved inside the app instead. Tap Save movie again.');
+    if (kind === 'storage' && askedStorage) toast(msg === 'granted' ? 'Thank you! Now tap Save to gallery again.' : 'OK. Movies will be saved inside the app instead. Tap Save to gallery again.');
     if (kind === 'share' && msg === 'no-app') toast('No app on this tablet can take that.');
     if (kind === 'share' && msg === 'no-uri') toast('The tablet could not hand that movie over.');
   };
@@ -137,6 +141,7 @@
   // Pictures are decoded only while needed, so a long stop motion scene does not fill the tablet's memory.
   var urls = {}, imgs = {}, imgOrder = [], lastGood = {};
   function urlFor(id) {
+    if (!id) return Promise.resolve('');
     if (urls[id]) return Promise.resolve(urls[id]);
     return getBlob(id).then(function (b) { if (!b) return ''; if (!urls[id]) urls[id] = URL.createObjectURL(b); return urls[id]; }).catch(function (e) { log('ERR', 'read ' + errText(e)); return ''; });
   }
@@ -214,7 +219,35 @@
     var p = P;
     return putProject(p).then(function () { if (Date.now() - lastSnapAt > SNAP_EVERY && p.items.length) return takeSnap(p, 'auto'); }).catch(saveFail);
   }
-  function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }
+  // Undo: the last 20 versions of the movie's plan, kept in memory while the movie is open.
+  var undoStack = [], undoBase = '', undoAt = 0;
+  function noteUndo(typing) {
+    var now = planOf(P), t = Date.now();
+    if (now === undoBase) return;
+    if (undoBase && !(typing && t - undoAt < 1500)) {   // typing a name is one step, not one for every letter
+      undoStack.push(undoBase); if (undoStack.length > 20) undoStack.shift(); }
+    undoAt = typing ? t : 0; undoBase = now; undoUI();
+  }
+  function undoUI() { $('undoBtn').disabled = !undoStack.length; }
+  function resetUndo() { undoStack = []; undoBase = P ? planOf(P) : ''; undoAt = 0; undoUI(); }
+  function undoIds() {
+    var ids = [];
+    undoStack.concat(undoBase ? [undoBase] : []).forEach(function (d) { try { ids = ids.concat(blobIdsOfProject(JSON.parse(d))); } catch (e) {} });
+    return ids;
+  }
+  function undo() {
+    if (!P || !undoStack.length) return;
+    if (playing) stopPlay(false);
+    playTok++;
+    var prev = undoStack.pop(), p = migrate(JSON.parse(prev)), at = playT;
+    p.id = P.id; Object.keys(vids).forEach(dropVideo);
+    P = p; undoBase = prev; undoAt = 0; cutMark = null;
+    if (!sel || !item(sel)) sel = P.items.length ? P.items[0].id : null;
+    $('movieName').value = P.name; undoUI(); renderEditor(); showAt(Math.min(at, totalDur()));
+    clearTimeout(saveT); saveT = setTimeout(saveNow, 300); toast('Undone!');
+  }
+  $('undoBtn').addEventListener('click', undo);
+  function save(typing) { noteUndo(typing === true); clearTimeout(saveT); saveT = setTimeout(saveNow, 300); }
   function item(id) { return P.items.filter(function (i) { return i.id === id; })[0]; }
   function itemDur(it) {
     if (it.type === 'video') return Math.max(0.1, (it.trimOut - it.trimIn) / (it.speed || 1));
@@ -276,11 +309,35 @@
     'Bright': { g: 'Lighting', css: 'brightness(1.5)' },
     'Warm sunshine': { g: 'Lighting', css: 'sepia(.3) saturate(1.4) brightness(1.1)' },
     'Cool and calm': { g: 'Lighting', css: 'saturate(.85) brightness(1.05) hue-rotate(-10deg)' },
-    'Spotlight': { g: 'Lighting', spot: true }
+    'Spotlight': { g: 'Lighting', spot: true },
+    'Wide screen': { g: 'Movie magic', over: 'wide' },
+    'VHS tape': { g: 'Movie magic', css: 'saturate(1.5) contrast(1.1)', over: 'vhs' },
+    'Security camera': { g: 'Movie magic', css: 'grayscale(1) contrast(1.25) brightness(1.1)', over: 'cctv' }
   };
   Art.fx.forEach(function (f) { FILTERS[f.label] = { g: 'Flying effects', fx: f.id }; });
   function activeFilters(it, local) {
     return (it.filters || []).filter(function (f) { return local >= f.from && local < f.to; });
+  }
+  function drawOver(g, kind, t) {
+    g.save();
+    if (kind === 'wide') { g.fillStyle = '#000'; g.fillRect(0, 0, W, H * 0.125); g.fillRect(0, H * 0.875, W, H * 0.125); }
+    else {
+      g.fillStyle = kind === 'vhs' ? 'rgba(0,0,0,.16)' : 'rgba(0,0,0,.22)';
+      for (var y = 0; y < H; y += 6) g.fillRect(0, y, W, 2);
+      if (kind === 'vhs') { var by = (t * 90) % (H + 60) - 60; g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(0, by, W, 26); g.fillStyle = 'rgba(255,0,80,.10)'; g.fillRect(0, by + 26, W, 8); }
+      g.font = 'bold 28px monospace'; g.textBaseline = 'top'; g.fillStyle = '#fff'; g.textAlign = 'left';
+      if (kind === 'vhs') g.fillText('PLAY ▶  ' + fmt(t), 34, 28);
+      else { g.fillText('CAM 1   00:' + (t < 600 ? '0' : '') + fmt(t), 34, 28); if (t % 1 < 0.6) { g.fillStyle = '#ff3b3b'; g.beginPath(); g.arc(W - 110, 43, 10, 0, Math.PI * 2); g.fill(); g.fillText('REC', W - 90, 28); } }
+    }
+    g.restore();
+  }
+  // How bright (and how loud) a clip is at this moment: 0 is all faded out, 1 is normal.
+  function fadeK(it, local, dur) {
+    var a = it.fadeIn || 0, b = it.fadeOut || 0, k = 1;
+    if (a + b > dur) { var q = dur / (a + b); a *= q; b *= q; }
+    if (a) k = Math.min(k, local / a);
+    if (b) k = Math.min(k, (dur - local) / b);
+    return clamp(k, 0, 1);
   }
   // A sticker with no times shows for the whole clip.
   function stOn(st, local) { return st.from == null || (local >= st.from && local < st.to); }
@@ -292,25 +349,112 @@
     var k = Math.min(W / sw, H / sh), dw = sw * k, dh = sh * k;
     g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
   }
-  function fitFont(g, lines, size, weight) {
-    lines.forEach(function (l) { while (size > 22) { g.font = weight + size + 'px sans-serif'; if (g.measureText(l).width < W - 80) break; size -= 4; } });
-    g.font = weight + size + 'px sans-serif';
+  // Fonts packed into the app (fonts/), so they look the same on every tablet. Name on the button: [file, family].
+  var FONTS = { 'Plain': null, 'Fun': 'fun', 'Comic': 'comic', 'Chunky': 'chunky', 'Fancy': 'fancy', 'Handwriting': 'hand', 'Typewriter': 'typewriter', 'Video game': 'arcade', 'Space': 'space', 'Spooky': 'spooky' };
+  function fam(name) { return FONTS[name] ? '"LCA ' + FONTS[name] + '", sans-serif' : 'sans-serif'; }
+  function loadFonts() {
+    if (!window.FontFace || !document.fonts) return Promise.resolve();
+    return Promise.all(Object.keys(FONTS).filter(function (k) { return FONTS[k]; }).map(function (k) {
+      var f = new FontFace('LCA ' + FONTS[k], 'url(fonts/' + FONTS[k] + '.woff2)', { weight: '100 900' });
+      return f.load().then(function (x) { document.fonts.add(x); }).catch(function () { log('WARN', 'the ' + k + ' font did not load'); });
+    }));
+  }
+  function fontRow(d, onPick) {
+    var row = el('div', { className: 'chips' });
+    Object.keys(FONTS).forEach(function (name) {
+      var b = btn(name, function () { d.font = name; Array.prototype.forEach.call(row.children, function (x) { x.classList.toggle('on', x === b); }); if (onPick) onPick(); }, (d.font || 'Plain') === name ? 'on' : '');
+      b.style.fontFamily = fam(name); row.appendChild(b);
+    });
+    return row;
+  }
+  function fitFont(g, lines, size, weight, ff) {
+    ff = ff || 'sans-serif';
+    lines.forEach(function (l) { while (size > 22) { g.font = weight + size + 'px ' + ff; if (g.measureText(l).width < W - 80) break; size -= 4; } });
+    g.font = weight + size + 'px ' + ff;
     return size;
   }
-  function drawTitle(g, it) {
+  var MOVES = ['Still', 'Zoom in', 'Slide up', 'Bounce', 'Typing'];
+  function drawTitle(g, it, local, dur) {
+    if (local == null) { local = 1e3; dur = 1e4; }
+    if (it.count) { drawCount(g, it, local, dur); return; }
+    if (it.page) { drawCredits(g, it, local, dur); return; }
+    var ff = fam(it.font);
     g.fillStyle = it.bg; g.fillRect(0, 0, W, H);
+    g.save();
     g.fillStyle = it.color; g.textAlign = 'center'; g.textBaseline = 'middle';
     var lines = String(it.text || '').split('\n').slice(0, 6), head = String(it.head || '');
+    var k = clamp(local / Math.min(1, dur / 3), 0, 1), ez = 1 - Math.pow(1 - k, 3);
+    if (playing || scrubbing) {
+      if (it.move === 'Zoom in') { var z = 0.8 + 0.25 * clamp(local / dur, 0, 1); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2); }
+      else if (it.move === 'Slide up') g.translate(0, (1 - ez) * H * 0.8);
+      else if (it.move === 'Bounce') g.translate(0, -Math.abs(Math.cos(k * Math.PI * 2.5)) * (1 - k) * H * 0.55);
+      else if (it.move === 'Typing') {
+        var all = lines.join('').length, left = Math.floor(all * clamp(local / Math.max(0.5, dur * 0.6), 0, 1));
+        var shown = lines.map(function (l) { var c = l.slice(0, Math.max(0, left)); left -= l.length; return c; });
+      }
+    }
     var size = lines.length > 2 ? 58 : head ? 72 : 84, hs = 0, top = H / 2;
-    if (head) { hs = fitFont(g, [head], 40, ''); g.globalAlpha = 0.85; top = H / 2 + hs * 0.8; }
-    size = fitFont(g, lines, size, 'bold ');
+    if (head) { hs = fitFont(g, [head.toUpperCase()], 40, '', ff); g.globalAlpha = 0.85; top = H / 2 + hs * 0.8; }
+    size = fitFont(g, lines, size, 'bold ', ff);
     var block = lines.length * size * 1.2;
     if (head) {
-      g.font = hs + 'px sans-serif';
+      g.font = hs + 'px ' + ff;
       g.fillText(head.toUpperCase(), W / 2, top - block / 2 - hs * 0.9);
-      g.globalAlpha = 1; g.font = 'bold ' + size + 'px sans-serif';
+      g.globalAlpha = 1; g.font = 'bold ' + size + 'px ' + ff;
     }
-    lines.forEach(function (l, i) { g.fillText(l, W / 2, top + (i - (lines.length - 1) / 2) * size * 1.2); });
+    (shown || lines).forEach(function (l, i) { g.fillText(l, W / 2, top + (i - (lines.length - 1) / 2) * size * 1.2); });
+    g.restore();
+  }
+  // Old movie countdown: one number for each second.
+  function drawCount(g, it, local, dur) {
+    var t = local >= dur ? 0 : local, n = Math.max(1, Math.ceil(dur - t - 0.001)), part = 1 - ((dur - t) - Math.floor(dur - t - 0.001));
+    g.save();
+    g.fillStyle = '#e8dfc8'; g.fillRect(0, 0, W, H);
+    g.fillStyle = 'rgba(60,40,30,.28)'; g.beginPath(); g.moveTo(W / 2, H / 2); g.arc(W / 2, H / 2, W, -Math.PI / 2, -Math.PI / 2 + part * Math.PI * 2); g.closePath(); g.fill();
+    g.strokeStyle = '#3a2a20'; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke();
+    [200, 175].forEach(function (r) { g.beginPath(); g.arc(W / 2, H / 2, r, 0, Math.PI * 2); g.stroke(); });
+    g.fillStyle = '#3a2a20'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 260px ' + fam('Fun'); g.fillText(String(n), W / 2, H / 2 + 14);
+    g.restore();
+  }
+  // The credits page: a ready-made page with places to fill in. It sits still or rolls up like at the end of a real movie.
+  var LOOKS = {
+    'Movie theater': { bg: '#000000', color: '#ffffff', head: '#ffd23f', font: 'Plain' },
+    'Party': { bg: '#cf2f72', color: '#ffffff', head: '#ffe9a6', font: 'Fun', dots: ['#ffd23f', '#4de1c1', '#ffffff', '#6c4cf1'] },
+    'Storybook': { bg: '#fff3d6', color: '#5a3a22', head: '#a3182f', font: 'Handwriting', frame: '#a3182f' },
+    'Space': { bg: '#0b1030', color: '#ffffff', head: '#4de1c1', font: 'Space', dots: ['#ffffff', '#cfe3ff'], tiny: true },
+    'Spooky': { bg: '#12081c', color: '#c8ff9e', head: '#ff8a3d', font: 'Spooky' }
+  };
+  function drawCredits(g, it, local, dur) {
+    var L = LOOKS[it.page.look] || LOOKS['Movie theater'], ff = fam(it.font || L.font), seed = 7, i;
+    g.save();
+    g.fillStyle = L.bg; g.fillRect(0, 0, W, H);
+    if (L.dots) for (i = 0; i < 60; i++) {
+      seed = (seed * 16807) % 2147483647; var dx = seed % W; seed = (seed * 16807) % 2147483647; var dy = seed % H;
+      g.fillStyle = L.dots[i % L.dots.length]; g.globalAlpha = 0.8; g.beginPath(); g.arc(dx, dy, L.tiny ? 1 + i % 3 : 5 + i % 6, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+    if (L.frame) { g.strokeStyle = L.frame; g.lineWidth = 6; g.strokeRect(24, 24, W - 48, H - 48); g.lineWidth = 2; g.strokeRect(36, 36, W - 72, H - 72); }
+    var out = [], y = 0;
+    it.page.rows.forEach(function (r) {
+      var lines = String(r.t || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean); if (!lines.length) return;
+      if (r.h) { out.push({ s: r.h, size: 26, y: y + 16, head: true }); y += 36; }
+      var big = r.big ? 64 : 42;
+      lines.forEach(function (l) { out.push({ s: l, size: big, y: y + big * 0.6 }); y += big * 1.2; });
+      y += 26;
+    });
+    y = Math.max(1, y - 26);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    var room = H - 110, k = 1, top;
+    if (it.page.roll && (playing || scrubbing)) { top = H - (H + y) * clamp(local / dur, 0, 1); }
+    else { k = Math.min(1, room / y); top = (H - y * k) / 2; }
+    g.translate(W / 2, top); g.scale(k, k);
+    out.forEach(function (o) {
+      var sz = o.size; g.fillStyle = o.head ? L.head : L.color;
+      do { g.font = (o.head ? '' : 'bold ') + sz + 'px ' + ff; if (g.measureText(o.s).width * k < W - 120) break; sz -= 3; } while (sz > 14);
+      g.fillText(o.s, 0, o.y);
+    });
+    g.restore();
   }
   // ---------- stickers (all drawn by the app; emoji come from the tablet's own font) ----------
   var EMOJI = {
@@ -333,18 +477,19 @@
     g.save();
     g.textBaseline = 'middle'; g.textAlign = 'left';
     g.fillStyle = 'rgba(12,12,34,.9)'; g.fillRect(0, top, W, h);
-    g.font = 'bold ' + fs + 'px sans-serif';
+    var ff = fam(st.font);
+    g.font = 'bold ' + fs + 'px ' + ff;
     var lw = lab ? g.measureText(lab).width + fs * 1.2 : 0;
     g.save();
     g.beginPath(); g.rect(lw, top, W - lw, h); g.clip();
-    g.fillStyle = '#fff'; g.font = (fs * 0.92) + 'px sans-serif';
+    g.fillStyle = '#fff'; g.font = (fs * 0.92) + 'px ' + ff;
     var tw = g.measureText(txt).width, room = W - lw - fs, x = lw + fs * 0.5;
     if (tw > room) x = W - (t * 130) % (tw + W - lw);       // too long to fit: slide it along like a news ticker
     g.fillText(txt, x, top + h / 2);
     g.restore();
     if (lab) {
       g.fillStyle = st.color || '#e63946'; g.fillRect(0, top, lw, h);
-      g.fillStyle = '#fff'; g.font = 'bold ' + fs + 'px sans-serif'; g.fillText(lab, fs * 0.6, top + h / 2);
+      g.fillStyle = '#fff'; g.font = 'bold ' + fs + 'px ' + ff; g.fillText(lab, fs * 0.6, top + h / 2);
     }
     g.restore();
   }
@@ -365,7 +510,7 @@
       });
     } else if (st.kind === 'bubble' || st.kind === 'pow') {
       var fs = Math.max(16, sz * 0.3), txt = String(st.text || '');
-      g.font = 'bold ' + fs + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold ' + fs + 'px ' + fam(st.font); g.textAlign = 'center'; g.textBaseline = 'middle';
       var w = Math.max(fs * 2, g.measureText(txt).width + fs * 1.4), h = fs * 2.1;
       g.beginPath();
       if (st.kind === 'pow') {
@@ -390,7 +535,7 @@
   var grainSeed = 1;
   function drawItem(seg, local, t) {
     var it = seg.it, fl = activeFilters(it, local);
-    var css = [], mirror = false, grain = false, spot = false, fxs = [];
+    var css = [], mirror = false, grain = false, spot = false, fxs = [], overs = [];
     fl.forEach(function (f) {
       var d = FILTERS[f.name]; if (!d) return;
       if (d.css) css.push(d.css);
@@ -398,6 +543,7 @@
       if (d.mirror) mirror = true;
       if (d.grain) grain = true;
       if (d.spot) spot = true;
+      if (d.over && overs.indexOf(d.over) < 0) overs.push(d.over);
       if (d.fx && fxs.indexOf(d.fx) < 0) fxs.push(d.fx);
     });
     ctx.save();
@@ -422,7 +568,7 @@
     if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
     var z = it.zoom || 1;
     if (z > 1) { ctx.translate(W / 2 - (it.panX || 0) * (z - 1) * W / 2, H / 2 - (it.panY || 0) * (z - 1) * H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); }
-    if (it.type === 'title') drawTitle(ctx, it);
+    if (it.type === 'title') drawTitle(ctx, it, local, seg.dur);
     else if (it.type === 'stop') {
       var n = it.frames.length, pos = local * it.fps, idx = clamp(Math.floor(pos), 0, n - 1);
       var im = imgFor(it.frames[idx]), nx = idx + 1 < n ? imgFor(it.frames[idx + 1]) : null;
@@ -457,6 +603,12 @@
       gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.6)');
       ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H);
       ctx.restore();
+    }
+    overs.forEach(function (k) { drawOver(ctx, k, t); });
+    // Clip fades show while playing or sliding, so a paused clip never looks like an empty black screen.
+    if ((it.fadeIn || it.fadeOut) && (playing || scrubbing)) {
+      var fk = fadeK(it, local, seg.dur);
+      if (fk < 0.995) { ctx.save(); ctx.globalAlpha = 1 - fk; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); ctx.restore(); }
     }
   }
   function segAt(t, L) {
@@ -527,7 +679,7 @@
     var src = s.kind === 'pack' ? fetch(s.path).then(function (r) { return r.arrayBuffer(); }) : getBlob(s.blobId).then(function (bl) { if (!bl) throw new Error('sound data is missing'); return bl.arrayBuffer(); });
     return src.then(function (ab) {
       return new Promise(function (res) { audio().decodeAudioData(ab, function (d) { decoded[key] = d; res(d); }, function () { res(null); }); });
-    }).catch(function (e) { log('ERR', 'sound "' + s.name + '": ' + errText(e)); return null; });
+    }).catch(function (e) { log('ERR', 'sound (' + s.kind + '): ' + errText(e)); return null; });
   }
   function playOnce(s) { bufferFor(s).then(function (b) { if (!b) return; var n = audio().createBufferSource(); n.buffer = b; n.connect(speaker); n.start(); }); }
 
@@ -582,32 +734,87 @@
     });
   }
   function stopAudioNodes() { nodes.forEach(function (n) { try { n.stop(); } catch (e) {} }); nodes = []; }
-  var playTok = 0, curSegId = null;
+  var playTok = 0, curSegId = null, lastSeek = 0, stats = null;
+  // Get a video clip standing ready at the right spot, so it starts at once when its turn comes.
+  function cue(it, local) {
+    var v = hookVideo(it), want = it.trimIn + local * (it.speed || 1);
+    return withTimeout(new Promise(function (res) {
+      var ready = function () { if (v.readyState >= 3) res(true); else v.addEventListener('canplay', function () { res(true); }, { once: true }); };
+      var go = function () {
+        if (Math.abs(v.currentTime - want) < 0.03) { ready(); return; }
+        v.addEventListener('seeked', ready, { once: true });
+        try { v.currentTime = want; } catch (e) { res(false); }
+      };
+      if (v.readyState >= 1) go(); else { v.addEventListener('loadedmetadata', go, { once: true }); v.addEventListener('error', function () { res(false); }, { once: true }); }
+    }), 4000);
+  }
+  // Start the first clip's video and wait until its picture really moves; only then does the movie's clock start.
+  function rollFirst(from) {
+    var seg = segAt(from), it = seg && seg.it;
+    if (!it || it.type !== 'video') return Promise.resolve(from);
+    var local = Math.max(0, from - seg.start), v = hookVideo(it), sp = it.speed || 1, tok = playTok;
+    return cue(it, local).then(function () {
+      if (tok !== playTok) return from;
+      setClipGain(it, local, seg.dur);
+      v.playbackRate = sp;
+      var c0 = v.currentTime, pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+      return withTimeout(new Promise(function (res) { (function look() { if (tok !== playTok || v.currentTime > c0 + 0.001) res(true); else setTimeout(look, 15); })(); }), 2000);
+    }).then(function () {
+      if (tok !== playTok) { try { v.pause(); } catch (e) {} return from; }
+      activeVid = it.id;
+      return clamp(seg.start + (v.currentTime - it.trimIn) / sp, from, from + 0.5);
+    });
+  }
+  function setClipGain(it, local, dur) {
+    var n = vidNodes[it.id]; if (n) n.gain.value = (it.mute ? 0 : (it.vol == null ? 1 : it.vol)) * fadeK(it, local, dur);
+  }
+  // Keep a video in step with the movie: small slips are caught up by playing a touch faster or slower, and only big ones by jumping
+  // (jumping again and again is what makes a slow tablet stutter and drift).
+  function keepInStep(v, want, sp) {
+    if (v.seeking || v.readyState < 2) return;
+    var lag = (want - v.currentTime) / sp, np = performance.now(), rate = sp;
+    if (stats && Math.abs(lag) > stats.slip) stats.slip = Math.abs(lag);
+    if (Math.abs(lag) > 1 && np - lastSeek > 2000) { lastSeek = np; try { v.currentTime = want + 0.1 * sp; } catch (e) {} if (stats) stats.jumps++; }
+    else if (Math.abs(lag) > 0.08 || (v.playbackRate !== sp && Math.abs(lag) > 0.03)) rate = sp * (lag > 0 ? 1.1 : 0.9);
+    if (Math.abs(v.playbackRate - rate) > 0.001) v.playbackRate = rate;
+    if (v.paused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+  }
   function play(from, done) {
     if (!P.items.length) { toast('Add a clip first!'); return Promise.resolve(); }
     var tot = totalDur();
     if (from >= tot - 0.05) from = 0;
     audio(); stopMusicPreview();
     var tok = ++playTok;
-    return prepAudio().then(function () {
+    pauseAllVideos(); activeVid = null;
+    return prepAudio().then(function () { return tok === playTok && P ? rollFirst(from) : from; }).then(function (f2) {
       if (tok !== playTok || !P) return;
+      from = f2; stats = { n: 0, t: performance.now(), slip: 0, jumps: 0, slow: 0, last: performance.now() };
       playing = true; onEnd = done || null; $('playBtn').textContent = '⏸';
       clockMode = 'audio'; t0 = audio().currentTime - from; stall = { t: from, at: performance.now() };
       try { scheduleAudio(from); } catch (e) { log('ERR', 'sound plan: ' + errText(e), true); }
-      activeVid = null; curSegId = null;
+      curSegId = null; lastSeek = 0;
       tick();
     });
   }
   // The movie follows the sound clock. If the tablet's sound gets stuck (it can after sleeping), follow the ordinary clock instead of freezing.
   function clockNow() {
     var np = performance.now();
-    if (clockMode === 'wall') return (np - wall0) / 1000;
+    if (clockMode === 'wall') {
+      var w = (np - wall0) / 1000;
+      // The sound is moving again: put every sound back in its right place and follow the sound clock once more.
+      if (actx.currentTime > stall.wall + 0.05) {
+        log('info', 'the sound clock is back');
+        stopAudioNodes(); clockMode = 'audio'; t0 = actx.currentTime - w; stall = { t: w, at: np };
+        try { scheduleAudio(w); } catch (e) {}
+      }
+      return w;
+    }
     var t = actx.currentTime - t0;
     if (t > stall.t + 0.005) { stall.t = t; stall.at = np; }
     else if (np - stall.at > 800) {
       log('WARN', 'the sound clock is stuck (' + actx.state + '); playing by the ordinary clock', true);
       try { actx.resume(); } catch (e) {}
-      clockMode = 'wall'; wall0 = np - t * 1000;
+      clockMode = 'wall'; wall0 = np - t * 1000; stall.wall = actx.currentTime;
     }
     return t;
   }
@@ -621,28 +828,33 @@
       // A new clip is starting: get the next video ready and let go of the ones that are not needed.
       curSegId = seg.it.id;
       var nxt = L[L.indexOf(seg) + 1], keep = [seg.it.id];
-      if (nxt && nxt.it.type === 'video') { hookVideo(nxt.it); keep.push(nxt.it.id); }
+      if (nxt && nxt.it.type === 'video') { cue(nxt.it, 0); keep.push(nxt.it.id); }
       trimVideos(keep);
     }
     if (seg.it.type === 'video') {
       var v = hookVideo(seg.it), sp = seg.it.speed || 1, want = seg.it.trimIn + local * sp;
-      if (v.playbackRate !== sp) v.playbackRate = sp;
+      setClipGain(seg.it, local, seg.dur);
       if (activeVid !== seg.it.id) {
         pauseAllVideos(); activeVid = seg.it.id;
-        try { v.currentTime = want; } catch (e) {}
+        v.playbackRate = sp;
+        if (Math.abs(v.currentTime - want) > 0.12 * sp) { try { v.currentTime = want; } catch (e) {} }
+        lastSeek = performance.now();
         var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
-      } else if (Math.abs(v.currentTime - want) > 0.4 * Math.max(1, sp) && !v.seeking) {
-        try { v.currentTime = want; } catch (e) {}
-        if (v.paused) { var p2 = v.play(); if (p2 && p2.catch) p2.catch(function () {}); }
-      }
+      } else keepInStep(v, want, sp);
     } else if (activeVid) { pauseAllVideos(); activeVid = null; }
     try { drawItem(seg, local, t); } catch (e) { log('ERR', 'draw: ' + errText(e)); }
     setTimeUI(t);
+    if (stats) { var nw = performance.now(); stats.n++; if (nw - stats.last > 100) stats.slow++; stats.last = nw; }
     raf = requestAnimationFrame(tick);
   }
   function stopPlay(finished) {
     if (!playing) return;
     playing = false; cancelAnimationFrame(raf); stopAudioNodes(); pauseAllVideos(); activeVid = null;
+    if (stats) {
+      var secs = (performance.now() - stats.t) / 1000;
+      if (secs > 2) log('info', 'played ' + fmt1(secs) + ': ' + Math.round(stats.n / secs) + ' pictures a second, ' + stats.slow + ' slow ones, video slipped ' + stats.slip.toFixed(2) + 's at most, ' + stats.jumps + ' jumps');
+      stats = null;
+    }
     $('playBtn').textContent = '▶';
     if (finished) playT = totalDur();
     var f = onEnd; onEnd = null;
@@ -676,14 +888,73 @@
   $('scrub').addEventListener('change', function () { scrubbing = false; });
   $('playBtn').addEventListener('click', function () { if (playing) { stopPlay(false); showAt(playT); } else play(playT).catch(oops('play', 'The movie would not play. Try once more.')); });
 
-  // Drag a sticker around on the picture (only while paused).
+  // Full screen: the picture and the play bar fill the whole tablet.
+  function fullScreen(on) { document.body.classList.toggle('full', on); $('fullBtn').textContent = on ? '✕' : '⛶'; }
+  $('fullBtn').addEventListener('click', function () {
+    var on = !document.body.classList.contains('full');
+    fullScreen(on);
+    if (on && P && P.items.length && !playing) play(playT).catch(oops('play', 'The movie would not play. Try once more.'));
+  });
+  stage.addEventListener('click', function () { if (document.body.classList.contains('full')) $('playBtn').click(); });
+
+  // Two fingers on something: tells how much they spread (scale), turned (radians) and moved (screen pixels) since they landed.
+  function onPinch(node, start, move, end) {
+    var pts = {}, base = null;
+    var read = function () {
+      var k = Object.keys(pts), a = pts[k[0]], b = pts[k[1]];
+      return { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
+    node.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse') return;
+      if (e.isPrimary) { pts = {}; base = null; }
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (Object.keys(pts).length === 2) { base = read(); if (start(base) === false) base = null; }
+    });
+    node.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (!base || Object.keys(pts).length !== 2) return;
+      var n = read(); move(n.d / base.d, n.a - base.a, n.x - base.x, n.y - base.y);
+    });
+    var up = function (e) { if (!pts[e.pointerId]) return; delete pts[e.pointerId]; if (base) { base = null; if (end) end(); } };
+    node.addEventListener('pointerup', up); node.addEventListener('pointercancel', up);
+  }
+  // Which sticker of the clip on screen is under this spot (a point on the 960x540 picture)?
+  function stickerAt(pt, wide) {
+    var seg = segAt(Math.min(playT, totalDur() - 0.001)), list = (seg && seg.it.stickers) || [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      var st = list[i], reach = Math.max(50, (st.size || 140) * 0.7) * (wide || 1);
+      if (st.kind === 'banner' || !stOn(st, clamp(playT - seg.start, 0, seg.dur - 0.001))) continue;
+      if (Math.abs(pt.x - st.x * W) < reach && Math.abs(pt.y - st.y * H) < reach) return st;
+    }
+    return null;
+  }
+  function stageScale() { var r = stage.getBoundingClientRect(); return Math.min(r.width / W, r.height / H) || 1; }
+  function panBy(it, x0, y0, dx, dy) {
+    var room = (it.zoom || 1) - 1; if (room < 0.01) { it.panX = 0; it.panY = 0; return; }
+    it.panX = clamp(x0 - dx / stageScale() / (room * W / 2), -1, 1); it.panY = clamp(y0 - dy / stageScale() / (room * H / 2), -1, 1);
+  }
+  var pin = null, pan1 = null;
+  onPinch(stage, function (at) {
+    dragSt = null; pan1 = null;
+    if (!P || playing || !P.items.length || document.body.classList.contains('full')) return false;
+    var st = stickerAt(stagePoint({ clientX: at.x, clientY: at.y }), 1.5), seg = segAt(Math.min(playT, totalDur() - 0.001));
+    pin = st ? { st: st, size: st.size || 160, rot: st.rot || 0 } : { it: seg.it, zoom: seg.it.zoom || 1, x: seg.it.panX || 0, y: seg.it.panY || 0 };
+  }, function (k, turn, dx, dy) {
+    if (!pin) return;
+    if (pin.st) { pin.st.size = Math.round(clamp(pin.size * k, 40, 520)); pin.st.rot = pin.rot + turn; }
+    else { pin.it.zoom = r1(clamp(pin.zoom * k, 1, 4) * 10) / 10; panBy(pin.it, pin.x, pin.y, dx, dy); }
+    showAt(playT);
+  }, function () { if (pin) { pin = null; save(); renderTab(); } });
+
+  // Drag a sticker around on the picture (only while paused). On a zoomed clip, dragging anywhere else moves the picture.
   var dragSt = null;
   function stagePoint(e) {
     var r = stage.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H);
     return { x: (e.clientX - r.left - (r.width - W * k) / 2) / k, y: (e.clientY - r.top - (r.height - H * k) / 2) / k };
   }
   stage.addEventListener('pointerdown', function (e) {
-    if (!P || playing || !P.items.length) return;
+    if (!P || playing || !P.items.length || document.body.classList.contains('full')) return;
     var seg = segAt(Math.min(playT, totalDur() - 0.001)), list = (seg && seg.it.stickers) || [], pt = stagePoint(e), local = seg ? playT - seg.start : 0;
     for (var i = list.length - 1; i >= 0; i--) {
       var st = list[i], reach = Math.max(50, (st.size || 140) * 0.7);
@@ -694,14 +965,16 @@
         e.preventDefault(); return;
       }
     }
+    if (seg && (seg.it.zoom || 1) > 1 && !document.body.classList.contains('full')) pan1 = { it: seg.it, x: seg.it.panX || 0, y: seg.it.panY || 0, cx: e.clientX, cy: e.clientY, moved: false };
   });
   stage.addEventListener('pointermove', function (e) {
+    if (pan1 && !pin && (pan1.moved || Math.hypot(e.clientX - pan1.cx, e.clientY - pan1.cy) > 8)) { pan1.moved = true; panBy(pan1.it, pan1.x, pan1.y, e.clientX - pan1.cx, e.clientY - pan1.cy); showAt(playT); return; }
     if (!dragSt) return;
     var pt = stagePoint(e);
     dragSt.st.x = clamp((pt.x + dragSt.dx) / W, 0, 1); dragSt.st.y = clamp((pt.y + dragSt.dy) / H, 0, 1);
     showAt(playT);
   });
-  var endDrag = function () { if (dragSt) { dragSt = null; save(); } };
+  var endDrag = function () { if (pan1) { var m = pan1.moved; pan1 = null; if (m) { save(); renderTab(); } } if (dragSt) { dragSt = null; save(); } };
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
 
@@ -723,22 +996,28 @@
       var groups = {}, names = [];
       list.forEach(function (p) { var g = p.group || ''; if (!groups[g]) { groups[g] = []; if (g) names.push(g); } groups[g].push(p); });
       names.sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
-      var section = function (title, movies) {
+      var section = function (title, movies, series) {
         box.appendChild(el('h2', { className: 'sec series', textContent: title }));
+        if (series) box.appendChild(btn('+ New episode', function () {
+          var n = 1; movies.forEach(function (m) { var q = /episode (\d+)/i.exec(m.name); if (q) n = Math.max(n, +q[1] + 1); });
+          if (n === 1) n = movies.length + 1;
+          var np = migrate({ id: uid(), name: (series + ' episode ' + n).slice(-40), group: series, items: [], sfx: [] });
+          putProject(np).then(function () { openProject(np); }).catch(saveFail);
+        }));
         var grid = el('div', { className: 'grid' });
         movies.forEach(function (p) {
           var thumbId = firstThumb(p);
           var pic = thumbId ? el('img', { alt: '' }) : el('div', { className: 'ph', textContent: '🎬' });
           thumbInto(pic, thumbId);
           var card = el('div', { className: 'movieCard' }, [pic, el('div', { className: 'nm', textContent: p.name }),
-            btn('📁', function (e) { e.stopPropagation(); seriesDialog(p, names); }, 'grp'),
+            btn('📁 Series', function (e) { e.stopPropagation(); seriesDialog(p, names); }, 'grp'),
             btn('🗑', function (e) { e.stopPropagation(); confirmBox('Delete "' + p.name + '" forever?', 'Delete', function () { deleteProject(p).catch(oops('delete movie')).then(renderHome); }); }, 'del')]);
           card.addEventListener('click', function () { openProject(p); });
           grid.appendChild(card);
         });
         box.appendChild(grid);
       };
-      names.forEach(function (g) { section('📁 ' + g, groups[g]); });
+      names.forEach(function (g) { section('📁 ' + g, groups[g], g); });
       if (groups['']) section(names.length ? 'Not in a series yet' : 'My movies', groups['']);
     }).catch(oops('home', 'The movie list would not open. Close the app and open it again.'));
   }
@@ -746,7 +1025,7 @@
   function seriesDialog(p, names) {
     var inp = el('input', { type: 'text', maxLength: 30, placeholder: 'Type a new series name', value: p.group || '' });
     var chips = el('div', { className: 'chips' });
-    names.forEach(function (n) { chips.appendChild(btn('📁 ' + n, function () { inp.value = n; }, n === p.group ? 'on' : '')); });
+    names.forEach(function (n) { var c = btn('📁 ' + n, function () { inp.value = n; }, n === p.group ? 'on' : ''); c.setAttribute('data-log', 'a series'); chips.appendChild(c); });
     var set = function (name) { closeModal(); if (name) p.group = name; else delete p.group; putProject(p).catch(saveFail).then(renderHome); };
     modal([el('h2', { textContent: '📁 Which series is "' + p.name + '" in?' }),
       hint('A series keeps short movies together, like episodes or trailers. Each movie still opens one at a time.'),
@@ -761,6 +1040,7 @@
       r[0].forEach(function (p) { if (!P || p.id !== P.id) blobIdsOfProject(p).forEach(mark); });
       if (P) blobIdsOfProject(P).forEach(mark);
       if (S) S.frames.forEach(mark);
+      undoIds().forEach(mark);
       r[1].forEach(function (sc) { blobIdsOf(sc).forEach(mark); });
       r[2].forEach(function (s) { try { blobIdsOfProject(JSON.parse(s.data)).forEach(mark); } catch (e) {} });
       return Promise.all(ids.filter(function (b) { return !u[b]; }).map(delBlob));
@@ -864,6 +1144,43 @@
   }
   $('homeTools').addEventListener('click', openTools);
 
+  // ---------- what's new: notes for each update, and things we would like tried on the tablet ----------
+  var NOTES = window.LCANotes || [], SEEN = 'lca_seen', answers = {};
+  function notesDialog() {
+    if (!NOTES.length) return;
+    try { localStorage.setItem(SEEN, NOTES[0].id); } catch (e) {}
+    var u = updInfo(), kids = [el('h2', { textContent: "✨ What's new" })], n0 = NOTES[0], canSend = !!(B && B.sendReport) || !!(!B && webRep());
+    var list = function (head, arr) { if (arr && arr.length) { kids.push(el('h3', { textContent: head })); kids.push(el('ul', { className: 'notes' }, arr.map(function (t) { return el('li', { textContent: t }); }))); } };
+    kids.push(hint(n0.title + (u && u.build ? '  ·  build ' + u.build : '')));
+    list('New things to try', n0.added); list('Fixed', n0.fixed); list('Still working on', n0.soon);
+    if (n0.test && n0.test.length) {
+      kids.push(el('h3', { textContent: '🧪 Can you test these for us?' }));
+      n0.test.forEach(function (q) {
+        var row = el('div', { className: 'sfxItem' }, [el('span', { textContent: q.ask })]);
+        ['👍 Yes', '👎 No'].forEach(function (a) {
+          var b = btn(a, function () { answers[q.id] = a.slice(-3).trim(); Array.prototype.forEach.call(row.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === b); }); }, answers[q.id] && a.indexOf(answers[q.id]) > 0 ? 'on' : '');
+          b.setAttribute('data-log', 'test ' + q.id + ' ' + a.slice(-3).trim()); row.appendChild(b);
+        });
+        kids.push(row);
+      });
+      kids.push(hint(canSend ? 'Answer the ones you tried, then tap the button. It opens the report page, and nothing is sent until you tap Send there.' : 'Tell a grown-up how it went!'));
+    }
+    if (NOTES.length > 1) { kids.push(el('h3', { textContent: 'Before that' })); NOTES.slice(1, 6).forEach(function (n) { kids.push(el('p', { className: 'hint', style: 'text-align:left', textContent: n.title + ': ' + (n.added || []).concat(n.fixed || []).join(' ') })); }); }
+    kids.push(el('div', { className: 'row' }, [n0.test && n0.test.length && canSend ? btn('🧪 Report my answers', function () {
+      var got = n0.test.filter(function (q) { return answers[q.id]; });
+      if (!got.length) { toast('Tap Yes or No on the ones you tried first.'); return; }
+      bugNote = 'Test answers (' + n0.id + ')\n' + got.map(function (q) { return '- ' + q.id + ': ' + answers[q.id]; }).join('\n') + '\n';
+      closeModal(); logDialog();
+    }) : null, btn('Got it!', closeModal, 'primary')]));
+    modal(kids, null, true);
+  }
+  function notesOnce() {
+    var seen = ''; try { seen = localStorage.getItem(SEEN) || ''; } catch (e) {}
+    if (NOTES.length && NOTES[0].id !== seen && current === 'home' && $('modal').hidden) notesDialog();
+  }
+  $('whatsNew').addEventListener('click', notesDialog);
+  $('homeSaved').addEventListener('click', function () { savedDialog(true); });
+
   // ---------- updates: the tablet side looks on GitHub for a newer build and fetches the pages by itself ----------
   var updShow = null, updNeedsApk = false;
   function updInfo() { try { return B && B.updateInfo ? JSON.parse(B.updateInfo()) : null; } catch (e) { return null; } }
@@ -901,7 +1218,7 @@
       hint('When the app opens it looks on GitHub for a newer build (at most every 6 hours) and fetches it by itself. Movies, scenes and settings stay as they are.'),
       status,
       el('label', { textContent: 'Update key (needed while the GitHub project is private; it stays on this tablet)' }), keyIn,
-      el('div', { className: 'row' }, [btn('Back', openTools), btn('Save key', function () { B.setUpdateKey(keyIn.value.trim()); keyIn.value = ''; toast('Key saved.'); updateDialog(); }),
+      el('div', { className: 'row' }, [btn('Back', openTools), btn('Save key', function () { var kv = keyIn.value.trim(); if (!kv) { toast('Type the key in the box first.'); return; } B.setUpdateKey(kv); keyIn.value = ''; toast('Key saved.'); updateDialog(); }),
         btn('Check now', function () { status.textContent = 'Checking...'; if (!B.checkUpdate(true)) status.textContent = 'Already checking. One moment.'; }, 'primary')]),
       el('div', { className: 'row' }, [getApk, useNow])], function () { updShow = null; }, true);
   }
@@ -910,7 +1227,7 @@
     var note = bugNote.trim();
     return ['Lights, Camera, Action ' + VERSION + ' bug report, made ' + stamp(), navigator.userAgent, '',
       'WHAT HAPPENED (in her words):', note || '(nothing was typed)', '',
-      'THE APP\'S DIARY (newest lines are at the bottom; it lists button taps, movie names and problems, no pictures or sound):', ''].concat(logBuf).join('\n');
+      'THE APP\'S DIARY (newest lines are at the bottom; it lists button taps and problems, no names, pictures or sound):', ''].concat(logBuf).join('\n');
   }
   // ---- sending from a plain web browser (no tablet app around the pages) ----
   // A grown-up types where reports go and a key, once. Both stay in this browser on this device; neither is in the app's code.
@@ -987,15 +1304,16 @@
         btn('📤 Share another way', share, canSend ? '' : 'primary')].concat(web && window.fetch ? [btn('🔑', webRepDialog)] : []).concat(canSend ? [sendBtn] : []))], function () { repShow = null; }, true);
     ta.scrollTop = ta.scrollHeight;
   }
-  function savedDialog() {
+  function savedDialog(fromHome) {
+    fromHome = fromHome === true;
     var list = [];
     try { list = B && B.listSaved ? JSON.parse(B.listSaved()) : []; } catch (e) { list = []; }
-    var kids = [el('h2', { textContent: '🎞 Movies saved on this tablet' }), hint('These are the finished movies in the tablet\'s Movies folder, inside "LightsCameraAction". A photo or video app on the tablet shows them too.')];
-    if (!list.length) kids.push(el('div', { className: 'empty', textContent: B ? 'No finished movies found there yet. Open a movie and tap Save movie.' : 'This only works inside the tablet app.' }));
+    var kids = [el('h2', { textContent: '🎞 Movies saved on this tablet' }), hint('These are the movies you saved. They are in the tablet\'s Movies folder, and the photo or video app shows them too.')];
+    if (!list.length) kids.push(el('div', { className: 'empty', textContent: B ? 'No finished movies found there yet. Open a movie and tap Save to gallery.' : 'This only works inside the tablet app.' }));
     list.slice(0, 40).forEach(function (m) {
       kids.push(el('div', { className: 'sfxItem' }, [el('span', { textContent: m.name + '  ·  ' + mb(m.size || 0) }), btn('📤 Send', function () { shareMovie(m.ref); })]));
     });
-    kids.push(el('div', { className: 'row' }, [btn('Back', openTools, 'primary')]));
+    kids.push(el('div', { className: 'row' }, [btn(fromHome ? 'Close' : 'Back', fromHome ? closeModal : openTools, 'primary')]));
     modal(kids, null, true);
   }
   function shareMovie(ref) {
@@ -1076,6 +1394,7 @@
     closeModal(); if (playing) stopPlay(false); playTok++;
     Object.keys(vids).forEach(dropVideo);
     P = p; lastSnapData = planOf(p); lastSnapAt = Date.now(); sel = P.items.length ? P.items[0].id : null; cutMark = null; playT = 0;
+    undoStack.push(before.data); undoBase = lastSnapData; undoUI();
     $('movieName').value = P.name;
     putProject(P).then(function () { return tx('snaps', 'readwrite', function (st) { return st.put(before); }); })
       .then(function () { return pruneSnaps(p.id, SNAP_KEEP + 1); })
@@ -1090,6 +1409,7 @@
     resetCaches();
     P = migrate(p); sel = P.items.length ? P.items[0].id : null; playT = 0; cutMark = null;
     $('movieName').value = P.name;
+    resetUndo();
     show('editor'); renderEditor(); showAt(0);
     lastSnapData = ''; lastSnapAt = Date.now();
     var mine = P;
@@ -1099,14 +1419,14 @@
       if (mine.items.length) return takeSnap(mine, 'when opened');
     }).catch(oops('restore points'));
   }
-  $('movieName').addEventListener('input', function () { P.name = this.value || 'My movie'; save(); });
+  $('movieName').addEventListener('input', function () { P.name = this.value || 'My movie'; save(true); });
   $('edBack').addEventListener('click', goHome);
   function goHome() {
     if (playing) stopPlay(false);
     playTok++;                                // anything still getting ready to play is called off
     Object.keys(vids).forEach(dropVideo);
-    var p = P; P = null; clearTimeout(saveT);
-    (p ? putProject(p).then(function () { if (p.items.length) return takeSnap(p, 'when closed'); }) : Promise.resolve()).catch(saveFail).then(function () { resetCaches(); show('home'); renderHome(); });
+    var p = P, left = undoIds(); P = null; clearTimeout(saveT); fullScreen(false); resetUndo();
+    (p ? putProject(p).then(function () { if (p.items.length) return takeSnap(p, 'when closed'); }) : Promise.resolve()).catch(saveFail).then(function () { resetCaches(); show('home'); renderHome(); gcSoon(left); });
   }
 
   // ---------- editor ----------
@@ -1136,7 +1456,7 @@
       var it = seg.it, pic;
       var tid = it.type === 'stop' ? it.frames[0] : it.thumbId;
       if (tid) { pic = el('img', { alt: '' }); thumbInto(pic, tid); }
-      else pic = el('div', { className: 'ph', textContent: it.type === 'title' ? (it.head ? it.head + ': ' : '') + it.text : 'Video', style: it.type === 'title' ? 'background:' + it.bg + ';color:' + it.color : '' });
+      else pic = el('div', { className: 'ph', textContent: it.page ? '📜 Credits' : it.count ? '🎞 3-2-1' : it.type === 'title' ? (it.head ? it.head + ': ' : '') + it.text : 'Video', style: it.type === 'title' && it.bg ? 'background:' + it.bg + ';color:' + it.color + ';font-family:' + fam(it.font).replace(/"/g, "'") : '' });
       var bar = el('div', { className: 'fxbar' });
       (it.filters || []).forEach(function (f) { bar.appendChild(el('i', { style: 'left:' + (100 * f.from / seg.dur) + '%;width:' + (100 * (Math.min(f.to, seg.dur) - f.from) / seg.dur) + '%' })); });
       var card = el('div', { className: 'clip' + (it.id === sel ? ' sel' : '') }, [pic,
@@ -1188,6 +1508,7 @@
     else { c.dur = d - local; it.dur = local; }
     it.filters = splitRanges(f0, local, false); c.filters = splitRanges(f0, local, true);
     it.stickers = splitRanges(s0, local, false); c.stickers = splitRanges(s0, local, true);
+    delete it.fadeOut; delete c.fadeIn;     // a fade belongs to the outer ends, not to the new cut
     c.trans = 'None';                       // the second half just carries on, with no effect at the cut
     fixRanges(it); fixRanges(c);
     P.items.splice(P.items.indexOf(it) + 1, 0, c); changed(); toast('Cut! Now it is two clips.');
@@ -1261,7 +1582,7 @@
         blobs.forEach(function (b) { chain = chain.then(function () { return putBlob(b); }).then(function (id) { ids.push(id); }); });
         return chain.then(function () {
           ids.reverse();
-          var n = { id: uid(), type: 'stop', frames: ids, fps: clamp(Math.round(FPS * (it.speed || 1)), 1, 24), filters: it.filters || [], stickers: it.stickers || [], zoom: it.zoom, panX: it.panX, panY: it.panY, trans: it.trans };
+          var n = { id: uid(), type: 'stop', frames: ids, fps: clamp(Math.round(FPS * (it.speed || 1)), 1, 24), filters: it.filters || [], stickers: it.stickers || [], zoom: it.zoom, panX: it.panX, panY: it.panY, trans: it.trans, fadeIn: it.fadeIn, fadeOut: it.fadeOut };
           if (cancelled || !P) { gcBlobs(ids); return; }
           flipRanges(n, itemDur(it));
           var kd = itemDur(n) / itemDur(it); if (Math.abs(kd - 1) > 0.01) scaleRanges(n, kd);
@@ -1345,11 +1666,17 @@
       }
     }
     if (it.type === 'title') {
-      box.appendChild(slider('Show for', 0.5, 10, 0.5, it.dur, function (v, init) { if (!init) it.dur = v; return fmt1(v); }, function () { fixRanges(it); changed(); }));
-      box.appendChild(el('div', { className: 'row' }, [btn('✏ Change words', function () { titleDialog(it); })]));
+      box.appendChild(slider('Show for', it.count ? 1 : 0.5, it.page ? 40 : 10, it.count ? 1 : 0.5, it.dur, function (v, init) { if (!init) it.dur = v; return fmt1(v); }, function () { fixRanges(it); changed(); }));
+      if (!it.count) box.appendChild(el('div', { className: 'row' }, [btn(it.page ? '✏ Fill in the credits' : '✏ Change words', function () { if (it.page) creditsDialog(it); else titleDialog(it); })]));
     }
+    box.appendChild(el('h3', { textContent: '🌗 Fade this clip' }));
+    box.appendChild(hint('The clip comes up from black at its start, or goes to black at its end. Its sound fades too.'));
+    [['Fade in at the start', 'fadeIn'], ['Fade out at the end', 'fadeOut']].forEach(function (f) {
+      box.appendChild(slider(f[0], 0, 4, 0.5, it[f[1]] || 0, function (v, init) { if (!init) { if (v) it[f[1]] = v; else delete it[f[1]]; } return v ? fmt1(v) : 'off'; }, function (v) { save(); if (v) toast('Press play to see the fade!'); }));
+    });
     box.appendChild(el('h3', { textContent: '🔍 Crop (zoom in on a part)' }));
-    box.appendChild(slider('Zoom', 1, 3, 0.1, it.zoom || 1, function (v, init) { if (!init) { it.zoom = v; showAt(playT); } return Math.round((it.zoom || 1) * 100) + '%'; }, function () { save(); }));
+    box.appendChild(hint('Or pinch the picture with two fingers.'));
+    box.appendChild(slider('Zoom', 1, 4, 0.1, it.zoom || 1, function (v, init) { if (!init) { it.zoom = v; showAt(playT); } return Math.round((it.zoom || 1) * 100) + '%'; }, function () { save(); }));
     box.appendChild(slider('Left / right', -1, 1, 0.1, it.panX || 0, function (v, init) { if (!init) { it.panX = v; showAt(playT); } return ''; }, function () { save(); }));
     box.appendChild(slider('Up / down', -1, 1, 0.1, it.panY || 0, function (v, init) { if (!init) { it.panY = v; showAt(playT); } return ''; }, function () { save(); }));
     box.appendChild(el('h3', { textContent: 'This clip' }));
@@ -1370,21 +1697,26 @@
     var start = layoutStart(it); if (playT < start || playT >= start + itemDur(it)) playT = start + 0.001;
     changed(); toast(st.kind === 'banner' ? 'Banner added!' : 'Drag it on the picture to move it!');
   }
-  function wordsDialog(title, kind, it) {
-    var inp = el('input', { type: 'text', maxLength: 24, placeholder: kind === 'pow' ? 'POW!' : 'Hello!' });
-    modal([el('h2', { textContent: title }), inp, el('div', { className: 'row' }, [btn('Cancel', closeModal), btn('Add', function () {
+  function wordsDialog(title, kind, it, st) {
+    var d = { font: st ? st.font : 'Plain' };
+    var inp = el('input', { type: 'text', maxLength: 24, placeholder: kind === 'pow' ? 'POW!' : 'Hello!', value: st ? st.text : '' });
+    modal([el('h2', { textContent: title }), inp, el('label', { textContent: 'Font' }), fontRow(d), el('div', { className: 'row' }, [btn('Cancel', closeModal), btn(st ? 'Done' : 'Add', function () {
       var text = inp.value.trim() || (kind === 'pow' ? 'POW!' : 'Hello!');
-      closeModal(); addSticker(it, { kind: kind, text: text, size: 170 });
+      closeModal();
+      if (st) { st.text = text; st.font = d.font; changed(); } else addSticker(it, { kind: kind, text: text, font: d.font, size: 170 });
     }, 'primary')])]);
   }
   // A strip across the top or bottom of the picture, like on the TV news.
-  function bannerDialog(it) {
-    var d = { pos: 'bottom', color: '#e63946' };
-    var lab = el('input', { type: 'text', maxLength: 18, value: 'NEWS FLASH' });
-    var txt = el('input', { type: 'text', maxLength: 90, placeholder: 'What does the banner say?' });
-    var presets = el('div', { className: 'chips' });
-    ['NEWS FLASH', 'BREAKING NEWS', 'LIVE', 'WEATHER', 'SPORTS', 'COMING SOON', 'MEANWHILE...'].forEach(function (p) { presets.appendChild(btn(p, function () { lab.value = p; })); });
-    presets.appendChild(btn('No label', function () { lab.value = ''; }));
+  // The ready-made labels stay folded away: when they sat between the typing boxes, putting the keyboard away moved them under the finger.
+  function bannerDialog(it, st) {
+    var d = st ? { pos: st.pos, color: st.color, font: st.font } : { pos: 'bottom', color: '#e63946', font: 'Plain' };
+    var lab = el('input', { type: 'text', maxLength: 18, value: st ? st.label || '' : '', placeholder: 'NEWS FLASH' });
+    var txt = el('input', { type: 'text', maxLength: 90, placeholder: 'What does the banner say?', value: st ? st.text || '' : '' });
+    var noLab = !!st && !st.label;
+    var presets = el('div', { className: 'chips', hidden: true });
+    var fold = btn('Pick a ready-made label ▾', function () { presets.hidden = !presets.hidden; });
+    ['NEWS FLASH', 'BREAKING NEWS', 'LIVE', 'WEATHER', 'SPORTS', 'COMING SOON', 'MEANWHILE...'].forEach(function (p) { presets.appendChild(btn(p, function () { lab.value = p; noLab = false; presets.hidden = true; })); });
+    presets.appendChild(btn('No label', function () { lab.value = ''; noLab = true; lab.placeholder = '(no label)'; presets.hidden = true; }));
     var posRow = el('div', { className: 'chips' });
     var posBtn = function (name, v) { var b = btn(name, function () { d.pos = v; Array.prototype.forEach.call(posRow.children, function (x) { x.classList.toggle('on', x === b); }); }, d.pos === v ? 'on' : ''); posRow.appendChild(b); };
     posBtn('At the bottom', 'bottom'); posBtn('At the top', 'top');
@@ -1393,11 +1725,16 @@
       var b = btn('', function () { d.color = c; Array.prototype.forEach.call(cols.children, function (x) { x.classList.toggle('on', x === b); }); }, d.color === c ? 'on' : '');
       b.style.background = c; cols.appendChild(b);
     });
-    modal([el('h2', { textContent: '📰 Banner' }), el('label', { textContent: 'The label on the left' }), lab, presets,
+    modal([el('h2', { textContent: '📰 Banner' }),
       el('label', { textContent: 'The words (long words slide along like a news ticker)' }), txt,
+      el('label', { textContent: 'Your label on the left (type anything)' }), lab,
       el('label', { textContent: 'Label color' }), cols, posRow,
-      el('div', { className: 'row' }, [btn('Cancel', closeModal), btn('Add', function () {
-        closeModal(); addSticker(it, { kind: 'banner', label: lab.value.trim(), text: txt.value.trim() || 'Something amazing just happened!', pos: d.pos, color: d.color });
+      el('label', { textContent: 'Font', style: 'margin-top:12px' }), fontRow(d),
+      el('div', { style: 'margin:12px 0' }, [fold]), presets,
+      el('div', { className: 'row' }, [btn('Cancel', closeModal), btn(st ? 'Done' : 'Add', function () {
+        var v = { kind: 'banner', label: lab.value.trim() || (noLab ? '' : 'NEWS FLASH'), text: txt.value.trim() || 'Something amazing just happened!', pos: d.pos, color: d.color, font: d.font };
+        closeModal();
+        if (st) { Object.keys(v).forEach(function (k) { st[k] = v[k]; }); changed(); } else addSticker(it, v);
       }, 'primary')])]);
   }
   function renderStTab() {
@@ -1407,7 +1744,9 @@
     if (!it) { box.appendChild(el('div', { className: 'empty', textContent: 'Tap a clip on the bottom, then pick a sticker here.' })); return; }
     var dur = itemDur(it), start = layoutStart(it);
     (it.stickers || []).forEach(function (st) {
-      var kids = [el('div', { className: 'top' }, [el('span', { textContent: stickerLabel(st) }), btn('✕', function () { it.stickers.splice(it.stickers.indexOf(st), 1); changed(); })])];
+      var kids = [el('div', { className: 'top' }, [el('span', { textContent: stickerLabel(st) }), el('span', null, [
+        st.kind === 'banner' ? btn('✏ Change', function () { bannerDialog(it, st); }) : st.kind === 'bubble' || st.kind === 'pow' ? btn('✏ Change', function () { wordsDialog('✏ What does it say?', st.kind, it, st); }) : null,
+        btn('✕', function () { it.stickers.splice(it.stickers.indexOf(st), 1); changed(); })])])];
       if (st.kind !== 'banner') {
         kids.push(slider('Size', 40, 520, 10, st.size || 160, function (v, init) { if (!init) { st.size = v; showAt(playT); } return ''; }, function () { save(); }));
         kids.push(slider('Tilt', -180, 180, 5, Math.round((st.rot || 0) * 180 / Math.PI / 5) * 5, function (v, init) { if (!init) { st.rot = v * Math.PI / 180; showAt(playT); } return ''; }, function () { save(); }));
@@ -1425,7 +1764,7 @@
       }
       box.appendChild(el('div', { className: 'fx' }, kids));
     });
-    box.appendChild(hint('Tap one to add it, then drag it on the picture. Use Size and Tilt to make it fit. "Only on a part" lets you pick the seconds of this clip when it shows.'));
+    box.appendChild(hint('Tap one to add it, then drag it on the picture. Pinch it with two fingers (or use Size and Tilt) to make it fit. "Only on a part" lets you pick the seconds of this clip when it shows.'));
     var chips = el('div', { className: 'chips' });
     chips.appendChild(el('h4', { textContent: 'Put it on someone' }));
     chips.appendChild(btn('👀 Googly eyes', function () { addSticker(it, { kind: 'eyes' }); }));
@@ -1518,18 +1857,19 @@
     vo.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     box.appendChild(el('div', { className: 'row', style: 'margin-top:10px' }, [vo, btn('🎙 Record my own sound', recordSoundDialog)]));
     box.appendChild(el('h3', { id: 'sfxAt', textContent: 'Tap to hear, + to add at ' + fmt1(playT) }));
-    LCASounds.sfxGroups.forEach(function (g) {
-      box.appendChild(el('h3', { textContent: g[0] }));
-      var chips = el('div', { className: 'chips' });
-      g[1].forEach(function (name) { chips.appendChild(sfxChip({ kind: 'builtin', name: name })); });
-      box.appendChild(chips);
-    });
     var groups = {}, order = [];
     PACK.sfx.forEach(function (s) { if (!groups[s.group]) { groups[s.group] = []; order.push(s.group); } groups[s.group].push(s); });
     order.forEach(function (gname) {
       box.appendChild(el('h3', { textContent: gname }));
       var chips = el('div', { className: 'chips' });
       groups[gname].forEach(function (s) { chips.appendChild(sfxChip({ kind: 'pack', name: s.name, path: s.path })); });
+      box.appendChild(chips);
+    });
+    if (order.length) box.appendChild(hint('Below are the cartoon and game sounds, made by the app.'));
+    LCASounds.sfxGroups.forEach(function (g) {
+      box.appendChild(el('h3', { textContent: g[0] }));
+      var chips = el('div', { className: 'chips' });
+      g[1].forEach(function (name) { chips.appendChild(sfxChip({ kind: 'builtin', name: name })); });
       box.appendChild(chips);
     });
   }
@@ -1681,7 +2021,9 @@
     ['Music by', 'Music by', 'Type the name'], ['A film by', 'A film by', 'Type the name'], ['Special thanks to', 'Special thanks to', 'Type the names'], ['The End', '', 'The End']];
   function titleDialog(it) {
     var isNew = !it;
-    var d = it ? { color: it.color, bg: it.bg } : { color: '#ffffff', bg: '#6c4cf1' };
+    var d = it ? { color: it.color, bg: it.bg, font: it.font, move: it.move } : { color: '#ffffff', bg: '#6c4cf1', font: 'Plain', move: 'Still' };
+    var moves = el('div', { className: 'chips' });
+    MOVES.forEach(function (m) { var b = btn(m, function () { d.move = m; Array.prototype.forEach.call(moves.children, function (x) { x.classList.toggle('on', x === b); }); }, (d.move || 'Still') === m ? 'on' : ''); moves.appendChild(b); });
     var head = el('input', { type: 'text', maxLength: 30, placeholder: 'Small top line, like "Directed by" (or leave empty)', value: it ? it.head || '' : '' });
     var ta = el('textarea', { rows: 3, placeholder: 'Type your title here', value: it ? it.text : '', maxLength: 160 });
     var presets = el('div', { className: 'chips' });
@@ -1694,15 +2036,106 @@
       });
       return row;
     }
-    modal([el('h2', { textContent: '🔤 Title or credits card' }), hint('Tap a ready-made card, then type the name:'), presets, head, ta,
+    modal([el('h2', { textContent: '🔤 Title or credits card' }), isNew ? el('div', { className: 'row', style: 'justify-content:flex-start;margin-bottom:12px' }, [btn('📜 Whole credits page', function () { closeModal(); creditsDialog(null); }), btn('🎞 3-2-1 countdown', function () { closeModal(); var c = { id: uid(), type: 'title', count: true, text: '', dur: 3, filters: [] }; P.items.unshift(c); sel = c.id; playT = 0; changed(); toast('Countdown added at the start!'); })]) : null,
+      hint('Tap a ready-made card, then type the name:'), presets, head, ta,
+      el('label', { textContent: 'Font' }), fontRow(d), el('label', { textContent: 'How the words move', style: 'margin-top:12px' }), moves,
       el('label', { textContent: 'Word color' }), sw('color'), el('label', { textContent: 'Background color' }), sw('bg'),
       el('div', { className: 'row' }, [btn('Cancel', closeModal), btn('Done', function () {
         var text = ta.value.trim() || (head.value.trim() ? 'Me' : 'My Movie');
-        if (isNew) { it = { id: uid(), type: 'title', head: head.value.trim(), text: text, color: d.color, bg: d.bg, dur: head.value.trim() ? 3 : 2.5, filters: [] }; insertItem(it); }
-        else { it.head = head.value.trim(); it.text = text; it.color = d.color; it.bg = d.bg; }
+        if (isNew) { it = { id: uid(), type: 'title', head: head.value.trim(), text: text, color: d.color, bg: d.bg, font: d.font, move: d.move, dur: head.value.trim() ? 3 : 2.5, filters: [] }; insertItem(it); }
+        else { it.head = head.value.trim(); it.text = text; it.color = d.color; it.bg = d.bg; it.font = d.font; it.move = d.move; }
         closeModal(); changed();
       }, 'primary')])], null, true);
   }
+  // The credits page is a form: fill in the names and the page is made. Empty places are left out.
+  var ROWS = [['title', '', 'Movie name', 1], ['dir', 'Directed by', 'Name', 0], ['wri', 'Written by', 'Name', 0], ['star', 'Starring', 'Names, one on each line', 0], ['film', 'Filmed by', 'Name', 0],
+    ['mus', 'Music and sounds by', 'Name', 0], ['thx', 'Special thanks to', 'Names, one on each line', 0], ['end', '', 'Last line', 1]];
+  function creditsDialog(it) {
+    var isNew = !it, old = {}, ins = {};
+    if (it) it.page.rows.forEach(function (r) { old[r.k] = r.t; });
+    else { old.title = P.name === 'My movie' ? '' : P.name; old.end = 'The End'; }
+    var d = it ? { look: it.page.look, roll: it.page.roll, font: it.font } : { look: 'Movie theater', roll: true, font: '' };
+    var cv = el('canvas', { className: 'preview' }); cv.width = 480; cv.height = 270;
+    var make = function () { return { type: 'title', text: 'Credits', font: d.font, page: { look: d.look, roll: d.roll, rows: ROWS.map(function (r) { return { k: r[0], h: r[1], t: ins[r[0]].value, big: !!r[3] }; }) } }; };
+    var draw = function () { var g = cv.getContext('2d'); g.save(); g.scale(0.5, 0.5); try { drawCredits(g, make(), 0, 1); } catch (e) {} g.restore(); };
+    var form = el('div', { className: 'form' });
+    ROWS.forEach(function (r) {
+      var many = r[0] === 'star' || r[0] === 'thx', inp = el(many ? 'textarea' : 'input', { maxLength: many ? 300 : 60, placeholder: r[2], value: old[r[0]] || '' });
+      if (many) inp.rows = 3; else inp.type = 'text';
+      inp.addEventListener('input', draw); ins[r[0]] = inp;
+      form.appendChild(el('label', null, [r[1] || r[2], inp]));
+    });
+    var pick = function (names, cur, fn) {
+      var row = el('div', { className: 'chips', style: 'margin-bottom:10px' });
+      names.forEach(function (n) { var b = btn(n, function () { fn(n); Array.prototype.forEach.call(row.children, function (x) { x.classList.toggle('on', x === b); }); draw(); }, n === cur ? 'on' : ''); row.appendChild(b); });
+      return row;
+    };
+    modal([el('h2', { textContent: '📜 Credits page' }), hint('Fill in the names. Leave a place empty and it is left out.'), cv,
+      pick(Object.keys(LOOKS), d.look, function (n) { d.look = n; d.font = ''; }),
+      pick(['Roll up like a real movie', 'Stay still'], d.roll ? 'Roll up like a real movie' : 'Stay still', function (n) { d.roll = n !== 'Stay still'; }), form,
+      el('div', { className: 'row' }, [btn('Cancel', closeModal), btn('Done', function () {
+        var n = make(), lines = 0;
+        n.page.rows.forEach(function (r) { String(r.t).split('\n').forEach(function (l) { if (l.trim()) lines++; }); });
+        if (!lines) { toast('Fill in at least one place first.'); return; }
+        var L = LOOKS[d.look]; n.bg = L.bg; n.color = L.color;
+        var len = d.roll ? clamp(4 + lines, 6, 40) : clamp(2 + lines * 0.5, 3, 10);
+        if (isNew) { n.id = uid(); n.dur = len; n.filters = []; P.items.push(n); sel = n.id; playT = layoutStart(n) + 0.01; }   // credits go at the end else { ['font', 'page', 'bg', 'color'].forEach(function (k) { it[k] = n[k]; }); it.dur = len; fixRanges(it); }
+        closeModal(); changed(); if (d.roll) toast('Press play to see the credits roll!');
+      }, 'primary')])], null, true);
+    draw();
+  }
+  $('addCredits').addEventListener('click', function () { if (playing) stopPlay(false); creditsDialog(null); });
+
+  // ---------- trailer maker: picks short bits from the movie and puts words and music around them ----------
+  var TRAILERS = {
+    '💥 Action': { music: 'Adventure', font: 'Chunky', bg: '#000000', color: '#ffd23f', words: ['Get ready...', 'For the biggest movie ever'], trans: 'Flash' },
+    '😂 Funny': { music: 'Silly march', font: 'Fun', bg: '#cf2f72', color: '#ffffff', words: ['Uh-oh...', 'This is going to be silly'], trans: 'Slide' },
+    '👻 Spooky': { music: 'Spooky night', font: 'Spooky', bg: '#12081c', color: '#c8ff9e', words: ['Do not watch alone...', 'If you dare'], trans: 'Fade' },
+    '💖 Sweet': { music: 'Dreamy piano', font: 'Fancy', bg: '#fff0f6', color: '#a81d58', words: ['Once upon a time...', 'A story about friends'], trans: 'Fade' }
+  };
+  function makeTrailer(name, w1, w2) {
+    var T = TRAILERS[name], src = P.items.filter(function (i) { return i.type !== 'title'; }), total = 0, bits = [], n, i;
+    src.forEach(function (it) { total += itemDur(it); });
+    n = clamp(Math.floor(total / 2), 1, 6);
+    // Take a bit from the middle of each equal slice of the movie, so the whole story is hinted at.
+    for (i = 0; i < n; i++) {
+      var at = total * (i + 0.5) / n, k = 0;
+      while (k < src.length - 1 && at >= itemDur(src[k])) { at -= itemDur(src[k]); k++; }
+      var it = src[k], d = itemDur(it), len = Math.min(2, d), from = clamp(at - len / 2, 0, d - len), c = JSON.parse(JSON.stringify(it));
+      c.id = uid(); c.stickers = (c.stickers || []).filter(function (s) { return s.from == null && s.kind !== 'banner'; });
+      c.filters = (c.filters || []).filter(function (f) { return f.from <= from + 0.1 && f.to >= from + len - 0.1; }).map(function (f) { f.from = 0; f.to = len; return f; });
+      delete c.fadeIn; delete c.fadeOut; delete c.trans; delete c.toLib; delete c.isNew;
+      if (c.type === 'video') { c.trimIn = it.trimIn + from * (it.speed || 1); c.trimOut = Math.min(it.trimOut, c.trimIn + len * (it.speed || 1)); }
+      else { var f0 = Math.floor(from * it.fps); c.frames = it.frames.slice(f0, f0 + Math.max(1, Math.round(len * it.fps))); }
+      bits.push(c);
+    }
+    var card = function (text, head, dur, move) { return { id: uid(), type: 'title', head: head, text: text, color: T.color, bg: T.bg, font: T.font, move: move, dur: dur, filters: [] }; };
+    var half = Math.ceil(bits.length / 2), items = [card(w1, '', 2, 'Zoom in')].concat(bits.slice(0, half), [card(w2, '', 2, 'Zoom in')], bits.slice(half), [card(P.name, 'Coming soon', 3.5, 'Bounce')]);
+    items[items.length - 1].fadeOut = 1;
+    return migrate({ id: uid(), name: (P.name.slice(0, 32) + ' trailer'), group: P.group || 'Trailers', items: items, sfx: [], trans: T.trans,
+      songs: [{ id: uid(), kind: 'builtin', music: true, name: T.music, vol: 0.5, fadeIn: false, fadeOut: true, from: 0, to: null }] });
+  }
+  $('trailerBtn').addEventListener('click', function () {
+    if (playing) stopPlay(false);
+    if (!P.items.some(function (i) { return i.type !== 'title'; })) { toast('Film something or add some clips first. Then the app can make a trailer.'); return; }
+    var pick = Object.keys(TRAILERS)[0];
+    var a = el('input', { type: 'text', maxLength: 60, value: TRAILERS[pick].words[0] }), b = el('input', { type: 'text', maxLength: 60, value: TRAILERS[pick].words[1] });
+    var chips = el('div', { className: 'chips', style: 'margin-bottom:12px' });
+    Object.keys(TRAILERS).forEach(function (n) {
+      var c = btn(n, function () { pick = n; a.value = TRAILERS[n].words[0]; b.value = TRAILERS[n].words[1]; Array.prototype.forEach.call(chips.children, function (x) { x.classList.toggle('on', x === c); }); }, n === pick ? 'on' : '');
+      chips.appendChild(c);
+    });
+    modal([el('h2', { textContent: '🎞 Make a trailer' }), hint('The app picks short bits from this movie and adds words and music. It makes a new movie, so this one stays the same, and you can change anything afterwards.'),
+      el('label', { textContent: 'What kind?' }), chips, el('label', { textContent: 'First words' }), a, el('label', { textContent: 'Words in the middle' }), b,
+      el('div', { className: 'row' }, [btn('Cancel', closeModal), btn('Make it!', function () {
+        var np = makeTrailer(pick, a.value.trim() || 'Coming soon...', b.value.trim() || 'Get ready'), left = undoIds();
+        closeModal(); busy('🎞 Making the trailer...');
+        saveNow().then(function () { return putProject(np); }).then(function () {
+          closeModal(); playTok++; Object.keys(vids).forEach(dropVideo);
+          openProject(np); gcSoon(left); toast('Your trailer is ready. Press play!');
+        }).catch(function (e) { closeModal(); saveFail(e); });
+      }, 'primary')])]);
+  });
   $('addTitle').addEventListener('click', function () { if (playing) stopPlay(false); titleDialog(null); });
 
   // ---------- camera helpers ----------
@@ -1787,6 +2220,18 @@
     $('filmZoomBtn').classList.toggle('on', zoomMode);
     $('filmZoomRow').hidden = !(camZoom.native || zoomMode);
   }
+  // Pinch the camera picture to zoom. While filming without zoom mode the picture cannot be zoomed any more, so say so once.
+  ['stopBox', 'filmBox'].forEach(function (id) {
+    var v0 = 1;
+    onPinch($(id), function () {
+      if (!camStream) return false;
+      if (id === 'filmBox' && !camZoom.native && !zoomMode) {
+        if (rec) { toast('To zoom while filming, pinch once before you tap the red button.'); return false; }
+        zoomMode = true; syncZoomUI(); log('info', 'pinch turned zoom mode on');
+      }
+      v0 = camZoom.val;
+    }, function (k) { setZoom(clamp(v0 * k, camZoom.min, camZoom.max)); $('stopZoom').value = $('filmZoom').value = camZoom.val; });
+  });
   function grabFrame(videoEl, w, h, q, zoom) {
     var c = document.createElement('canvas'); c.width = w; c.height = h;
     var g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
@@ -1806,6 +2251,7 @@
     startCam($('stopVideo'), false, $('stopMsg')).catch(function () {});
   }
   $('addStop').addEventListener('click', function () { openStop(null); });
+  $('addLapse').addEventListener('click', function () { openStop(null); $('lapseBtn').click(); });
   function saveS() { if (S && !S.isNew) save(); }
   function countLabel() { $('frameCount').textContent = S.frames.length + (S.frames.length === 1 ? ' photo' : ' photos') + '  ·  ' + fmt1(S.frames.length / S.fps); }
   function frameThumb(fid, i) {
@@ -2027,82 +2473,125 @@
   });
 
   // ---------- import from tablet, and slideshows ----------
+  // What a picked file is. Some tablets hand over files without saying, so look at the name too.
+  function kindOf(f) {
+    if (/^(image|video)\//.test(f.type || '')) return f.type.split('/')[0];
+    if (/\.(jpe?g|png|gif|webp|bmp|heic|avif)$/i.test(f.name || '')) return 'image';
+    if (/\.(mp4|m4v|webm|mov|3gp|mkv)$/i.test(f.name || '')) return 'video';
+    return '';
+  }
+  // Copy a picked file in, piece by piece, before opening it. A picked file can live in another app or in the cloud, and the
+  // tablet's video player often cannot read it from there; once copied, it is an ordinary file of our own.
+  function copyIn(file) {
+    var STEP = 2 * 1048576, parts = [], off = 0, size = file.size || 0;
+    log('info', 'copying in: ' + (file.type || 'no type given') + ', ' + (size / 1048576).toFixed(1) + ' MB');
+    if (!size) return Promise.reject(new Error('the file is empty or could not be reached'));
+    var next = function () {
+      if (off >= size) return new Blob(parts, { type: file.type || (kindOf(file) === 'video' ? 'video/mp4' : 'image/jpeg') });
+      return withTimeout(new Response(file.slice(off, off + STEP)).arrayBuffer(), 30000).then(function (ab) {
+        if (!ab || !ab.byteLength) throw new Error('the tablet would not hand over the file (stopped at ' + mb(off) + ')');
+        parts.push(new Blob([ab])); off += ab.byteLength;
+        return next();
+      });
+    };
+    return Promise.resolve().then(next);
+  }
   function normalizeImage(file) {
-    return new Promise(function (res, rej) {
-      var u = URL.createObjectURL(file), im = new Image();
-      im.onload = function () {
-        var c = document.createElement('canvas'); c.width = W; c.height = H;
-        var g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-        var k = Math.min(W / im.naturalWidth, H / im.naturalHeight);
-        g.drawImage(im, (W - im.naturalWidth * k) / 2, (H - im.naturalHeight * k) / 2, im.naturalWidth * k, im.naturalHeight * k);
-        URL.revokeObjectURL(u); im.src = '';
-        c.toBlob(function (b) { b ? res(b) : rej(new Error('picture would not shrink')); }, 'image/jpeg', 0.88);
-      };
-      im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('picture would not open')); };
-      im.src = u;
+    var shrink = function (im, w, h) {
+      var c = document.createElement('canvas'); c.width = W; c.height = H;
+      var g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      var k = Math.min(W / w, H / h); g.drawImage(im, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k);
+      return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new Error('picture would not shrink')); }, 'image/jpeg', 0.88); });
+    };
+    return copyIn(file).then(function (blob) {
+      return new Promise(function (res, rej) {
+        var u = URL.createObjectURL(blob), im = new Image();
+        im.onload = function () { shrink(im, im.naturalWidth, im.naturalHeight).then(function (b) { URL.revokeObjectURL(u); im.src = ''; res(b); }, rej); };
+        im.onerror = function () {
+          URL.revokeObjectURL(u);
+          var no = function () { rej(new Error('picture would not open (' + (blob.type || 'unknown kind') + ')')); };
+          if (!window.createImageBitmap) return no();
+          window.createImageBitmap(blob).then(function (bm) { return shrink(bm, bm.width, bm.height).then(res); }).catch(no);
+        };
+        im.src = u;
+      });
     });
   }
   // Big photos are opened one at a time; opening many at once can freeze a small tablet.
+  // One photo that will not open is skipped; the rest still come in.
   function loadPics(pics) {
-    var ids = [], chain = Promise.resolve();
+    var ids = [], bad = 0, last = null, chain = Promise.resolve();
     pics.forEach(function (f, i) {
-      chain = chain.then(function () { if (pics.length > 3) toast('Getting photo ' + (i + 1) + ' of ' + pics.length + '...'); return normalizeImage(f); }).then(putBlob).then(function (id) { ids.push(id); });
+      chain = chain.then(function () { if (pics.length > 3) toast('Getting photo ' + (i + 1) + ' of ' + pics.length + '...'); return normalizeImage(f); })
+        .then(putBlob).then(function (id) { ids.push(id); }, function (e) { bad++; last = e; log('ERR', 'photo ' + (i + 1) + ': ' + errText(e), true); });
     });
-    return chain.then(function () { return ids; }, function (e) { gcBlobs(ids); throw e; });
+    return chain.then(function () { if (!ids.length) throw last || new Error('no photos'); if (bad) toast(bad + (bad === 1 ? ' photo' : ' photos') + ' would not open. The others are in.'); return ids; });
   }
   function probeVideo(file) {
     return new Promise(function (res, rej) {
-      var u = URL.createObjectURL(file), v = document.createElement('video'), done = false, got = false;
+      var u = URL.createObjectURL(file), v = document.createElement('video'), done = false, got = false, timers = [];
+      var later = function (fn, ms) { timers.push(setTimeout(fn, ms)); };
       v.muted = true; v.playsInline = true; v.preload = 'auto';
       var end = function (err, val) {
-        if (done) return; done = true; clearTimeout(wd); URL.revokeObjectURL(u);
+        if (done) return; done = true; timers.forEach(clearTimeout); URL.revokeObjectURL(u);
         try { v.removeAttribute('src'); v.load(); } catch (e) {}
         if (err) rej(err); else res(val);
       };
-      var wd = setTimeout(function () { end(new Error('the video took too long to open')); }, 20000);
+      var known = function () { return isFinite(v.duration) && v.duration > 0; };
       var finish = function (dur) {
         if (got) return; got = true;
-        var grab = function () { grabFrame(v, 320, 180, 0.7).then(function (tb) { end(null, { dur: dur, thumb: tb }); }, function (e) { end(e); }); };
+        var grab = function () { grabFrame(v, 320, 180, 0.7).then(function (tb) { end(null, { dur: dur, thumb: tb }); }, function () { end(null, { dur: dur, thumb: null }); }); };
         v.addEventListener('seeked', grab, { once: true });
+        later(function () { log('WARN', 'the video would not jump to its first picture; using it anyway'); end(null, { dur: dur, thumb: null }); }, 6000);
         try { v.currentTime = Math.min(0.1, dur / 2); } catch (e) { grab(); }
       };
-      v.onerror = function () { end(new Error('the video would not open')); };
+      v.onerror = function () { end(new Error('the video would not open (' + (file.type || 'unknown kind') + ', code ' + (v.error ? v.error.code : '?') + ')')); };
       v.onloadedmetadata = function () {
-        if (isFinite(v.duration) && v.duration > 0) finish(v.duration);
-        else { // Some recordings do not know their own length until you jump to the end.
-          v.ondurationchange = function () { if (isFinite(v.duration) && v.duration > 0) { v.ondurationchange = null; finish(v.duration); } };
-          try { v.currentTime = 1e7; } catch (e) { end(e); }
-        }
+        if (known()) { finish(v.duration); return; }
+        // Some recordings do not know their own length until you jump to the end.
+        v.ondurationchange = function () { if (known()) { v.ondurationchange = null; finish(v.duration); } };
+        v.addEventListener('seeked', function () { if (!got && v.currentTime > 0.1) finish(known() ? v.duration : v.currentTime); }, { once: true });
+        try { v.currentTime = 1e7; } catch (e) { end(e); }
       };
+      later(function () { if (v.readyState < 1) { log('WARN', 'the video is slow to open; trying again'); try { v.load(); } catch (e) {} } }, 10000);
+      later(function () { end(new Error('the video took too long to open (' + (file.type || 'unknown kind') + ', ' + mb(file.size) + ', ready ' + v.readyState + ', network ' + v.networkState + ')')); }, 30000);
       v.src = u;
     });
   }
   function importVideo(file, mine) {
-    return probeVideo(file).then(function (info) {
-      return Promise.all([putBlob(file), info.thumb ? putBlob(info.thumb).catch(function () { return null; }) : null]).then(function (ids) {
+    return copyIn(file).then(function (own) { return probeVideo(own).then(function (info) {
+      return Promise.all([putBlob(own), info.thumb ? putBlob(info.thumb).catch(function () { return null; }) : null]).then(function (ids) {
         var nv = { id: uid(), type: 'video', blobId: ids[0], thumbId: ids[1], dur: info.dur, trimIn: 0, trimOut: info.dur, vol: 1, filters: [] };
         if (P === mine) insertItem(nv);        // if the movie was closed meanwhile, the clip still goes in the library
         return addToLibrary(nv);
       });
-    });
+    }); });
   }
   $('addImport').addEventListener('click', function () { if (playing) stopPlay(false); $('importInput').value = ''; $('importInput').click(); });
   $('importInput').addEventListener('change', function () {
     var files = Array.prototype.slice.call(this.files || []);
     if (!files.length) return;
-    var pics = files.filter(function (f) { return /^image\//.test(f.type); });
-    var movs = files.filter(function (f) { return /^video\//.test(f.type); });
+    var pics = files.filter(function (f) { return kindOf(f) === 'image'; });
+    var movs = files.filter(function (f) { return kindOf(f) === 'video'; }), bad = 0, good = 0;
     var mine = P;
-    log('info', 'from tablet: ' + pics.length + ' photos, ' + movs.length + ' videos');
+    log('info', 'from tablet: ' + pics.length + ' photos, ' + movs.length + ' videos' + (files.length > pics.length + movs.length ? ', ' + (files.length - pics.length - movs.length) + ' other' : ''));
+    if (!pics.length && !movs.length) { toast('That is not a photo or a video the app knows.'); return; }
     busy('📁 Getting your files...');
     var chain = Promise.resolve();
     if (pics.length) chain = chain.then(function () { return loadPics(pics); }).then(function (ids) {
       if (!ids.length) return;
       if (P !== mine) { gcBlobs(ids); return; }
-      insertItem({ id: uid(), type: 'stop', frames: ids, fps: pics.length === 1 ? 1 : 4, filters: [] });
-    });
-    movs.forEach(function (f) { chain = chain.then(function () { return importVideo(f, mine); }); });
-    chain.then(function () { closeModal(); if (P === mine) { changed(); saveNow(); toast('Added!'); } }).catch(function (e) {
+      insertItem({ id: uid(), type: 'stop', frames: ids, fps: pics.length === 1 ? 1 : 4, filters: [] }); good++;
+    }).catch(function (e) { bad++; log('ERR', 'from tablet: ' + errText(e), true); });
+    movs.forEach(function (f) { chain = chain.then(function () { return importVideo(f, mine); }).then(function () { good++; }, function (e) { bad++; log('ERR', 'from tablet: ' + errText(e), true); }); });
+    chain.then(function () {
+      closeModal();
+      if (P === mine && good) { changed(); saveNow(); }
+      if (bad) modal([el('h2', { textContent: good ? 'Some files would not open' : 'That would not open' }),
+        el('p', { textContent: 'This tablet could not open ' + (bad === 1 ? 'one of the files' : bad + ' of the files') + '. If it is kept in the cloud, open it in the photo app first so it downloads, then try again. If it still does not work, send a bug report: the diary now says why.' }),
+        el('div', { className: 'row' }, [btn('OK', closeModal, 'primary')])]);
+      else if (P === mine) toast('Added!');
+    }).catch(function (e) {
       log('ERR', 'from tablet: ' + errText(e), true); closeModal(); if (P === mine) changed();
       toast('One of those files would not open, or the tablet is full.');
     });
@@ -2110,7 +2599,7 @@
   // Slideshow: pick photos, choose how long each one shows, and they blend from one to the next.
   $('addSlides').addEventListener('click', function () { if (playing) stopPlay(false); $('slideInput').value = ''; $('slideInput').click(); });
   $('slideInput').addEventListener('change', function () {
-    var pics = Array.prototype.slice.call(this.files || []).filter(function (f) { return /^image\//.test(f.type); });
+    var pics = Array.prototype.slice.call(this.files || []).filter(function (f) { return kindOf(f) === 'image'; });
     if (!pics.length) return;
     var mine = P;
     log('info', 'slideshow with ' + pics.length + ' photos');
@@ -2137,10 +2626,10 @@
     // Older tablets need a yes before the app may put movies in the shared Movies folder. Ask once; if the answer is no, the movie still saves, in the app's own folder.
     if (B && B.askStorage && inf && inf.publicSave === false && !askedStorage) {
       askedStorage = true; log('WARN', 'asking to use the Movies folder', true);
-      B.askStorage(); toast('Tap Allow so finished movies can go in the tablet\'s Movies folder. Then tap Save movie again.');
+      B.askStorage(); toast('Tap Allow so finished movies can go in the tablet\'s Movies folder. Then tap Save to gallery again.');
       return;
     }
-    warnIfFull();
+    fullScreen(false); warnIfFull();
     var bar = el('i'), note = el('p', { textContent: 'Making your movie. It plays all the way through once, so keep the app open.' });
     var cancelled = false, mr = null;
     modal([el('h2', { textContent: '🎬 Saving your movie' }), note, el('div', { className: 'progress' }, [bar]),
@@ -2167,10 +2656,14 @@
       var d = new Date(), stampN = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate() + '_' + d.getHours() + '-' + d.getMinutes();
       note.textContent = 'Almost done, putting it in your videos...';
       saveFile(blob, name + '_' + stampN + '.' + ext, type, function (k) { bar.style.width = (100 * k) + '%'; }).then(function (where) {
-        log('info', 'movie saved: ' + name + '_' + stampN + '.' + ext + ', ' + mb(blob.size) + (clockMode === 'wall' ? ' (sound clock was stuck, so it may have no music)' : ''), true);
+        log('info', 'movie saved: ' + ext + ', ' + mb(blob.size) + (clockMode === 'wall' ? ' (sound clock was stuck, so it may have no music)' : ''), true);
         closeModal(); showAt(0);
         modal([el('h2', { textContent: '🎉 Movie saved!' }), el('p', { textContent: where }),
-          el('div', { className: 'row' }, [B && B.share ? btn('📤 Send it somewhere', function () { shareMovie(''); }) : null, btn('Yay!', closeModal, 'primary')])]);
+          el('div', { className: 'row' }, [btn('▶ Watch it', function () {
+            var u = URL.createObjectURL(blob), v = el('video', { className: 'watch', controls: true, playsInline: true, src: u });
+            modal([v, el('div', { className: 'row' }, [btn('Close', closeModal, 'primary')])], function () { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} URL.revokeObjectURL(u); }, true);
+            var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+          }), B && B.share ? btn('📤 Send it somewhere', function () { shareMovie(''); }) : null, btn('Yay!', closeModal, 'primary')])]);
       }).catch(function (e) { log('ERR', 'movie not saved (' + mb(blob.size) + '): ' + errText(e), true); closeModal(); showAt(0); toast('⚠ The movie could not be saved. Is the tablet full?'); });
     };
     var tot = totalDur();
@@ -2202,7 +2695,7 @@
             if (!B.finishSave()) { rej(new Error('the tablet would not finish the file')); return; }
             var inf = bridgeInfo(), priv = inf && inf.publicSave === false;
             res(priv ? 'It is saved, but inside the app\'s own folder, because the tablet has not allowed the Movies folder. A grown-up can find it under Fix-it, Saved movies. It is called ' + name
-              : 'Look for it in the tablet\'s video or photo app, in the folder "LightsCameraAction" inside Movies. It is called ' + name);
+              : 'Look for it in the tablet\'s video or photo app, in its own folder inside Movies. It is called ' + name);
             return;
           }
           var fr = new FileReader();
@@ -2227,6 +2720,7 @@
   // ---------- back button (called by the tablet app) ----------
   window.onAndroidBack = function () {
     if (!$('modal').hidden) { closeModal(); return 'handled'; }
+    if (document.body.classList.contains('full')) { if (playing) stopPlay(false); fullScreen(false); return 'handled'; }
     if (current === 'stop') { closeStop(); return 'handled'; }
     if (current === 'film') { closeFilm(); return 'handled'; }
     if (current === 'editor') { goHome(); return 'handled'; }
@@ -2252,7 +2746,7 @@
   window.addEventListener('pagehide', function () { beat(true); flushLog(); });
 
   // A tiny window for automatic tests (it only reads).
-  window.__lca = { state: function () { return { screen: current, items: P ? P.items.length : -1, songs: P ? P.songs.length : -1, sfx: P ? P.sfx.length : -1, playT: playT, playing: playing, total: P ? totalDur() : 0, starts: P ? layout().map(function (s) { return [s.start, s.dur]; }) : [], cam: !!camStream, clock: clockMode, log: logBuf.slice(-80) }; } };
+  window.__lca = { state: function () { return { screen: current, items: P ? P.items.length : -1, songs: P ? P.songs.length : -1, sfx: P ? P.sfx.length : -1, playT: playT, playing: playing, total: P ? totalDur() : 0, starts: P ? layout().map(function (s) { return [s.start, s.dur]; }) : [], cam: !!camStream, clock: clockMode, log: logBuf.slice(-80) }; }, plan: function () { return P ? JSON.parse(planOf(P)) : null; } };
 
   // ---------- start ----------
   log('info', '--- app opened, ' + VERSION + ' ---');
@@ -2267,6 +2761,10 @@
     show('home'); renderHome();
     // Tell the tablet side the pages started fine, then let it look for an update in the background.
     try { if (B && B.bootOk) B.bootOk(); } catch (e) {}
+    if (NOTES.length) $('whatsNew').textContent = "✨ What's new: " + NOTES[0].title; else $('whatsNew').hidden = true;
+    $('homeSaved').hidden = !B;
+    loadFonts().then(function () { if (P && !playing) showAt(playT); });
+    setTimeout(notesOnce, 600);
     if (B && B.checkUpdate) setTimeout(function () { try { B.checkUpdate(false); } catch (e) {} }, 8000);
     // Extra sound and music files packed into the app (see sounds/README.txt in the project).
     fetch('sounds/index.json').then(function (r) { return r.json(); }).then(function (j) { if (j && j.sfx && j.music) PACK = j; }).catch(function () {});

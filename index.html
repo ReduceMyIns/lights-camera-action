@@ -12,8 +12,10 @@
   <header class="hero">
     <h1>🎬 Lights, Camera, <span>Action</span>!</h1>
     <p>Your movie studio. Stop motion, real movies, sounds, music and filters.</p>
-    <button id="newMovie" class="big primary">+ New movie</button>
+        <button id="newMovie" class="big primary">+ New movie</button>
     <button id="homeLibrary" class="big">📚 Scene library</button>
+    <button id="homeSaved" class="big">🎞 Saved movies</button>
+    <button id="whatsNew" class="ghost"></button>
     <button id="homeTools" class="ghost">🛠 Fix-it</button>
   </header>
   <div id="movieList"></div>
@@ -24,8 +26,10 @@
   <div class="bar">
     <button id="edBack" class="ghost">‹ Movies</button>
     <input id="movieName" maxlength="40" aria-label="Movie name">
+    <button id="undoBtn" class="ghost" disabled>↩ Undo</button>
     <button id="restoreBtn" class="ghost">⟲ Go back</button>
-    <button id="exportBtn" class="primary">⬇ Save movie</button>
+    <button id="trailerBtn">🎞 Trailer</button>
+    <button id="exportBtn" class="primary">⬇ Save to gallery</button>
   </div>
   <div class="edMain">
     <div class="stageWrap">
@@ -34,6 +38,7 @@
         <button id="playBtn" class="round">▶</button>
         <input id="scrub" type="range" min="0" max="1000" value="0">
         <span id="timeLbl">0:00 / 0:00</span>
+        <button id="fullBtn" aria-label="Full screen">⛶</button>
       </div>
     </div>
     <div class="side">
@@ -54,7 +59,9 @@
   <div class="addRow">
     <button id="addStop">📸 Stop motion</button>
     <button id="addFilm">🎥 Film video</button>
-    <button id="addTitle">🔤 Title or credits</button>
+    <button id="addLapse">⏱ Time lapse</button>
+    <button id="addTitle">🔤 Title</button>
+    <button id="addCredits">📜 Credits page</button>
     <button id="addSlides">🖼 Slideshow</button>
     <button id="addImport">📁 From tablet</button>
     <button id="addLibrary">📚 Scene library</button>
@@ -101,7 +108,7 @@
     <button id="filmFlip" class="ghost">🔄 Flip camera</button>
   </div>
   <div class="camMain">
-    <div class="camBox">
+    <div class="camBox" id="filmBox">
       <video id="filmVideo" playsinline muted autoplay></video>
       <div id="filmMsg" class="camMsg" hidden></div>
     </div>
@@ -118,6 +125,7 @@
 <div id="toast" class="toast" hidden></div>
 <script src="sounds.js"></script>
 <script src="fxlib.js"></script>
+<script src="notes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
