@@ -1,1 +1,280 @@
-{"sfx":[],"music":[]}
+{
+ "sfx": [
+  {
+   "group": "Real animals",
+   "name": "Birds singing",
+   "path": "sounds/sfx/Real_animals/Birds_singing.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Buzzing fly",
+   "path": "sounds/sfx/Real_animals/Buzzing_fly.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Cat meow 1",
+   "path": "sounds/sfx/Real_animals/Cat_meow_1.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Cat meow 2",
+   "path": "sounds/sfx/Real_animals/Cat_meow_2.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Chicken",
+   "path": "sounds/sfx/Real_animals/Chicken.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Cow",
+   "path": "sounds/sfx/Real_animals/Cow.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Crickets",
+   "path": "sounds/sfx/Real_animals/Crickets.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Crow",
+   "path": "sounds/sfx/Real_animals/Crow.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Dog barking 1",
+   "path": "sounds/sfx/Real_animals/Dog_barking_1.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Dog barking 2",
+   "path": "sounds/sfx/Real_animals/Dog_barking_2.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Frog",
+   "path": "sounds/sfx/Real_animals/Frog.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Pig",
+   "path": "sounds/sfx/Real_animals/Pig.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Rooster",
+   "path": "sounds/sfx/Real_animals/Rooster.ogg"
+  },
+  {
+   "group": "Real animals",
+   "name": "Sheep",
+   "path": "sounds/sfx/Real_animals/Sheep.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Airplane",
+   "path": "sounds/sfx/Real_cars_and_places/Airplane.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Car engine",
+   "path": "sounds/sfx/Real_cars_and_places/Car_engine.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Car horn",
+   "path": "sounds/sfx/Real_cars_and_places/Car_horn.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Chainsaw",
+   "path": "sounds/sfx/Real_cars_and_places/Chainsaw.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Church bells",
+   "path": "sounds/sfx/Real_cars_and_places/Church_bells.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Hand saw",
+   "path": "sounds/sfx/Real_cars_and_places/Hand_saw.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Helicopter",
+   "path": "sounds/sfx/Real_cars_and_places/Helicopter.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Siren",
+   "path": "sounds/sfx/Real_cars_and_places/Siren.ogg"
+  },
+  {
+   "group": "Real cars and places",
+   "name": "Train",
+   "path": "sounds/sfx/Real_cars_and_places/Train.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Alarm clock",
+   "path": "sounds/sfx/Real_house_sounds/Alarm_clock.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Clock ticking",
+   "path": "sounds/sfx/Real_house_sounds/Clock_ticking.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Creaky door 1",
+   "path": "sounds/sfx/Real_house_sounds/Creaky_door_1.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Creaky door 2",
+   "path": "sounds/sfx/Real_house_sounds/Creaky_door_2.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Door knock 1",
+   "path": "sounds/sfx/Real_house_sounds/Door_knock_1.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Door knock 2",
+   "path": "sounds/sfx/Real_house_sounds/Door_knock_2.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Glass breaking 1",
+   "path": "sounds/sfx/Real_house_sounds/Glass_breaking_1.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Glass breaking 2",
+   "path": "sounds/sfx/Real_house_sounds/Glass_breaking_2.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Opening a can",
+   "path": "sounds/sfx/Real_house_sounds/Opening_a_can.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Pouring water",
+   "path": "sounds/sfx/Real_house_sounds/Pouring_water.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Toilet flush",
+   "path": "sounds/sfx/Real_house_sounds/Toilet_flush.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Typing",
+   "path": "sounds/sfx/Real_house_sounds/Typing.ogg"
+  },
+  {
+   "group": "Real house sounds",
+   "name": "Vacuum cleaner",
+   "path": "sounds/sfx/Real_house_sounds/Vacuum_cleaner.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Baby crying",
+   "path": "sounds/sfx/Real_people/Baby_crying.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Clapping 1",
+   "path": "sounds/sfx/Real_people/Clapping_1.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Clapping 2",
+   "path": "sounds/sfx/Real_people/Clapping_2.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Cough",
+   "path": "sounds/sfx/Real_people/Cough.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Footsteps 1",
+   "path": "sounds/sfx/Real_people/Footsteps_1.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Footsteps 2",
+   "path": "sounds/sfx/Real_people/Footsteps_2.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Laughing 1",
+   "path": "sounds/sfx/Real_people/Laughing_1.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Laughing 2",
+   "path": "sounds/sfx/Real_people/Laughing_2.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Sipping a drink",
+   "path": "sounds/sfx/Real_people/Sipping_a_drink.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Sneeze",
+   "path": "sounds/sfx/Real_people/Sneeze.ogg"
+  },
+  {
+   "group": "Real people",
+   "name": "Snoring",
+   "path": "sounds/sfx/Real_people/Snoring.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Campfire",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Campfire.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Fireworks",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Fireworks.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Ocean waves",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Ocean_waves.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Rain",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Rain.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Thunder 1",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Thunder_1.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Thunder 2",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Thunder_2.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Water drops",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Water_drops.ogg"
+  },
+  {
+   "group": "Real weather and outdoors",
+   "name": "Wind",
+   "path": "sounds/sfx/Real_weather_and_outdoors/Wind.ogg"
+  }
+ ],
+ "music": []
+}
